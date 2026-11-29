@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -239,6 +240,24 @@ func TestMySQLFFmpegHTTPPlaybackAndClip(t *testing.T) {
 		t.Fatalf("missing subtitle group: %s", master)
 	}
 	client.request("GET", vod+"/captions/"+caption.ID+".vtt", viewer, nil, nil, 200)
+	previewURL := "/api/recordings/" + rec.ID + "/captions/" + caption.ID + "/preview"
+	previewQuery := "?from_ms=800&to_ms=2400"
+	client.request("GET", previewURL+previewQuery, viewer, nil, nil, 403)
+	client.request("GET", previewURL+previewQuery, provision("other", "editor"), nil, nil, 404)
+	client.request("GET", previewURL+"?from_ms=800&to_ms=3001", editor, nil, nil, 400)
+	preview := parsed[[]media.Cue](t, client.request("GET", previewURL+previewQuery, editor, nil, nil, 200))
+	wantCues := []media.Cue{{Start: 0, End: 1000, Text: "Switch"}, {Start: 1200, End: 1600, Text: "End"}}
+	if !slices.Equal(preview, wantCues) {
+		t.Fatalf("unexpected caption preview: %+v", preview)
+	}
+	emptyCues := parsed[[]media.Cue](t, client.request("GET", previewURL+"?from_ms=1800&to_ms=2000", editor, nil, nil, 200))
+	if emptyCues == nil || len(emptyCues) != 0 {
+		t.Fatalf("expected an empty cue list at adjacent boundaries: %+v", emptyCues)
+	}
+	if script := os.Getenv("MEDIA_STREAM_TEST_CLIP_BROWSER"); script != "" {
+		verifyStudioBrowser(t, client, script, "MEDIA_CLIP_EDITOR="+editor,
+			"MEDIA_CLIP_RECORDING="+rec.ID, "MEDIA_CLIP_TRACK="+caption.ID)
+	}
 	verifyRenditionQuality(t, client, dsn, id, rec.ID, owner, viewer, outsider)
 	if script := os.Getenv("MEDIA_STREAM_TEST_PLAYBACK_BROWSER"); script != "" {
 		verifyPlaybackStates(t, client, db, dsn, owner, rec.ID, script)
@@ -287,6 +306,11 @@ func TestMySQLFFmpegHTTPPlaybackAndClip(t *testing.T) {
 		!strings.Contains(subtitles, "00:00:01.200 --> 00:00:01.600") {
 		t.Fatalf("incorrect trimmed subtitles: %s", subtitles)
 	}
+	delivered, err := media.ParseVTT([]byte(subtitles))
+	must(t, err)
+	if !slices.Equal(delivered, preview) {
+		t.Fatalf("preview and delivered captions differ: %+v versus %+v", preview, delivered)
+	}
 	const batchPath = "/api/visibility-batches/live-replay-removal"
 	requestBatch := catalog.VisibilityBatchRequest{Hide: true, Targets: []catalog.VisibilityTarget{
 		{ID: rec.ID, Revision: rec.Revision},
@@ -311,6 +335,7 @@ func TestMySQLFFmpegHTTPPlaybackAndClip(t *testing.T) {
 	}
 	client.request("GET", vod+"/index.m3u8", viewer, nil, nil, 404)
 	client.request("GET", clip+"/video.mp4", viewer, nil, nil, 200)
+	client.request("GET", previewURL+previewQuery, editor, nil, nil, 404)
 	client.request("GET", clip+"/video.mp4", outsider, nil, nil, 404)
 	measurements := parsed[catalog.Measurements](t, client.request("GET", base+"/quality", owner, nil, nil, 200))
 	if measurements.Switches != 1 || measurements.EgressBytes == 0 || measurements.EgressErrors < 2 {

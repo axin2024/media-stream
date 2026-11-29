@@ -73,6 +73,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/visibility-batches/{key}", s.handle(s.prepareVisibilityBatch))
 	mux.HandleFunc("POST /api/visibility-batches/{key}/execute", s.handle(s.executeVisibilityBatch))
 	mux.HandleFunc("GET /api/recordings/{id}/captions", s.handle(s.captions))
+	mux.HandleFunc("GET /api/recordings/{id}/captions/{caption}/preview", s.handle(s.captionPreview))
 	mux.HandleFunc("POST /api/recordings/{id}/captions/{lang}", s.handle(s.captionUpload))
 	mux.HandleFunc("GET /api/recordings/{id}/edits", s.handle(s.edits))
 	mux.HandleFunc("POST /api/recordings/{id}/edits", s.handle(s.createEdit))

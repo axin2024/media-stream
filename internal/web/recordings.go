@@ -87,6 +87,48 @@ func (s *Server) captions(w http.ResponseWriter, r *http.Request, id catalog.Ide
 	respond(s, w, r, 200, value, err)
 }
 
+func (s *Server) captionPreview(w http.ResponseWriter, r *http.Request, id catalog.Identity) {
+	if id.Role != "editor" && id.Role != "owner" {
+		s.fail(w, r, catalog.ErrDenied)
+		return
+	}
+	query := r.URL.Query()
+	from, errFrom := number(query.Get("from_ms"))
+	to, errTo := number(query.Get("to_ms"))
+	if errFrom != nil || errTo != nil || !catalog.ValidEditRange(int64(from), int64(to)) {
+		s.fail(w, r, catalog.ErrInvalid)
+		return
+	}
+	ctx := r.Context()
+	recording, err := s.DB.Recording(ctx, id, r.PathValue("id"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if int64(to) > recording.DurationMS {
+		s.fail(w, r, catalog.ErrInvalid)
+		return
+	}
+	track, err := s.DB.Caption(ctx, id, recording.Session, r.PathValue("caption"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	file, err := s.Files.Open(track.Blob)
+	if err != nil {
+		s.fail(w, r, catalog.ErrMissing)
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, (1<<20)+1))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	cues, err := media.ParseVTT(data)
+	respond(s, w, r, 200, media.TrimCues(cues, int64(from), int64(to)), err)
+}
+
 func (s *Server) captionUpload(w http.ResponseWriter, r *http.Request, id catalog.Identity) {
 	if id.Role != "editor" && id.Role != "owner" {
 		s.fail(w, r, catalog.ErrDenied)

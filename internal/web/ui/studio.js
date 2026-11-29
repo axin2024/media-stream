@@ -7,6 +7,7 @@ const state = {
   channelCursor: '', recordingCursor: '', editCursor: '', eventCursor: 0, actions: new Map(),
   device: unique(), playback: null, playbackBlocked: 0, refreshing: false,
   batchTargets: new Map(), batchDraft: null, batch: null, batchCursor: '',
+  clipRecording: '', clipCues: [], clipPreviewRequest: null,
 };
 const labels = {
   waiting: '等待输入', live: '直播中', degraded: '转码降级', switching: '切换中', ending: '归档中',
@@ -275,6 +276,9 @@ async function select(channel, recording) {
   state.recording = recording;
   state.session = null;
   state.playbackBlocked = 0;
+  state.clipRecording = '';
+  $('edit-caption').replaceChildren(new Option('无', ''));
+  clearClipPreview();
   state.eventCursor = 0;
   state.editCursor = '';
   resetPlayer();
@@ -316,6 +320,14 @@ function renderSelection() {
   $('open-form').hidden = !!state.playbackBlocked || !(channel && role('owner') && channel.owner === state.me.name && (!stream || stream.state === 'archived'));
   $('live-actions').hidden = !(channel && stream && role('owner', 'director') && !['ending', 'archived'].includes(stream.state));
   $('recording-actions').hidden = !!state.playbackBlocked || !(recording?.state === 'published' && role('owner', 'editor'));
+  if (!$('recording-actions').hidden && state.clipRecording !== recording.id) {
+    state.clipRecording = recording.id;
+    const duration = recording.duration_ms / 1000;
+    $('clip-from').value = duration <= 40 ? '0' : '20';
+    $('clip-to').value = String(Math.min(40, duration));
+    $('clip-from').max = $('clip-to').max = String(Math.min(duration, 172800));
+    updateClipTimeline();
+  }
   $('operation-empty').hidden = !($('open-form').hidden && $('live-actions').hidden && $('recording-actions').hidden);
 }
 
@@ -357,6 +369,7 @@ function blockPlayback(status) {
   state.playbackBlocked = status;
   state.session = null;
   resetPlayer();
+  clearClipPreview();
   for (const id of ['events', 'edits']) $(id).replaceChildren();
   clearQuality();
   $('events-more').hidden = true;
@@ -468,6 +481,7 @@ async function listEdits(reset, generation) {
 }
 
 async function listCaptions(generation) {
+  if (state.selection !== generation || !state.recording) return;
   const items = await api('/api/recordings/' + state.recording.id + '/captions');
   if (state.selection !== generation) return;
   const list = $('edit-caption');
@@ -475,6 +489,59 @@ async function listCaptions(generation) {
   list.replaceChildren(new Option('无', ''));
   for (const item of items) list.add(new Option(item.language + ' · v' + item.revision, item.id));
   if (items.some((item) => item.id === previous)) list.value = previous;
+  if (list.value !== previous) clearClipPreview();
+  updateClipTimeline();
+}
+
+function clipRange() {
+  return {
+    from: Math.round($('clip-from').valueAsNumber * 1000),
+    to: Math.round($('clip-to').valueAsNumber * 1000),
+  };
+}
+
+function updateClipTimeline() {
+  const {from, to} = clipRange();
+  const duration = state.recording?.duration_ms || 0;
+  const toInput = $('clip-to');
+  toInput.setCustomValidity(Number.isFinite(from) && Number.isFinite(to) && to <= from ? '出点必须晚于入点。' :
+    to - from > 1800000 ? '单个剪辑最长为 30 分钟。' : '');
+  const valid = $('clip-from').validity.valid && toInput.validity.valid && to <= duration;
+  const bar = $('clip-range');
+  bar.hidden = !valid;
+  if (valid) {
+    bar.style.left = (from / duration * 100) + '%';
+    bar.style.right = ((duration - to) / duration * 100) + '%';
+  }
+  $('clip-cut-points').textContent = '入点 ' + seconds(from) + ' · 出点 ' + seconds(to);
+  $('clip-recording-duration').textContent = '回放 ' + seconds(duration);
+  $('clip-preview-open').disabled = !valid || !$('edit-caption').value || !!state.clipPreviewRequest;
+}
+
+function clearClipPreview() {
+  state.clipPreviewRequest?.abort();
+  state.clipPreviewRequest = null;
+  state.clipCues = [];
+  $('clip-preview').hidden = true;
+  $('clip-caption-cue').replaceChildren();
+}
+
+function renderClipCaption() {
+  const position = Number($('clip-playhead').value);
+  const clock = $('clip-caption-time');
+  clock.textContent = '剪辑内 ' + seconds(position);
+  $('clip-playhead').setAttribute('aria-valuetext', seconds(position));
+  const output = $('clip-caption-cue');
+  output.replaceChildren();
+  for (const cue of state.clipCues) {
+    if (cue.start_ms > position) break;
+    if (cue.end_ms <= position) continue;
+    const line = document.createElement('p');
+    if (window.VTTCue) line.append(new VTTCue(cue.start_ms / 1000, cue.end_ms / 1000, cue.text).getCueAsHTML());
+    else line.textContent = cue.text;
+    output.append(line);
+  }
+  if (!output.childElementCount) output.textContent = state.clipCues.length ? '此处无字幕' : '选定区间无字幕';
 }
 
 async function operations() {
@@ -707,21 +774,57 @@ runOn($('rotation-form'), 'submit', async () => {
 
 runOn($('caption-form'), 'submit', async () => {
   const form = new FormData($('caption-form'));
-  const file = form.get('subtitle');
+  const generation = state.selection;
   await api('/api/recordings/' + state.recording.id + '/captions/' + encodeURIComponent(form.get('lang')),
-    {method: 'POST', body: file, headers: {'Content-Type': 'text/vtt', 'Idempotency-Key': unique()}});
-  await listCaptions(state.selection);
-  note('字幕已导入，重新播放即可选择。');
+    {method: 'POST', body: form.get('subtitle'), headers: {'Content-Type': 'text/vtt', 'Idempotency-Key': unique()}});
+  await listCaptions(generation);
+  if (generation === state.selection) note('字幕已导入，可选择字幕轨预览。');
+});
+
+for (const id of ['clip-from', 'clip-to', 'edit-caption']) {
+  $(id).addEventListener('input', () => {
+    clearClipPreview();
+    updateClipTimeline();
+  });
+}
+$('clip-playhead').addEventListener('input', renderClipCaption);
+$('clip-preview-open').addEventListener('click', async () => {
+  const recording = state.recording.id;
+  const track = $('edit-caption').value;
+  const {from, to} = clipRange();
+  const request = new AbortController();
+  clearClipPreview();
+  state.clipPreviewRequest = request;
+  updateClipTimeline();
+  try {
+    const path = '/api/recordings/' + recording + '/captions/' + encodeURIComponent(track) + '/preview';
+    const cues = await api(path + '?' + new URLSearchParams({from_ms: from, to_ms: to}), {signal: request.signal});
+    if (request !== state.clipPreviewRequest) return;
+    state.clipCues = cues;
+    const playhead = $('clip-playhead');
+    playhead.max = String(to - from - 1);
+    playhead.value = String(cues[0]?.start_ms || 0);
+    $('clip-preview').hidden = false;
+    renderClipCaption();
+  } catch (error) {
+    if (request === state.clipPreviewRequest) note(error.message, true);
+  } finally {
+    if (request === state.clipPreviewRequest) {
+      state.clipPreviewRequest = null;
+      updateClipTimeline();
+    }
+  }
 });
 
 runOn($('edit-form'), 'submit', async () => {
-  const form = new FormData($('edit-form'));
   const rec = state.recording;
+  const generation = state.selection;
+  const {from, to} = clipRange();
   const value = await mutation('/api/recordings/' + rec.id + '/edits', {recording_revision: rec.revision,
-    from_ms: Math.round(Number(form.get('from')) * 1000), to_ms: Math.round(Number(form.get('to')) * 1000),
-    caption_id: form.get('caption')});
-  await listEdits(true, state.selection);
-  note('剪辑 ' + value.id + ' 已排队。');
+    from_ms: from, to_ms: to, caption_id: $('edit-caption').value});
+  if (generation !== state.selection) return;
+  await listEdits(true, generation);
+  if (generation === state.selection) note('剪辑 ' + value.id + ' 已排队。');
 });
 
 async function visibility(hide, until) {

@@ -10,9 +10,9 @@ import (
 )
 
 type Cue struct {
-	Start int64
-	End   int64
-	Text  string
+	Start int64  `json:"start_ms"`
+	End   int64  `json:"end_ms"`
+	Text  string `json:"text"`
 }
 
 var cueTime = regexp.MustCompile(`^(?:([0-9]{2,3}):)?([0-5][0-9]):([0-5][0-9])\.([0-9]{3})$`)
@@ -66,17 +66,28 @@ func writeTime(out *strings.Builder, value int64) {
 	fmt.Fprintf(out, "%02d:%02d:%02d.%03d", value/3_600_000, value/60_000%60, value/1_000%60, value%1_000)
 }
 
-// VTT trims cues to [from,to) and makes from the new player time zero.
-func VTT(cues []Cue, from, to int64) string {
-	var out strings.Builder
-	out.WriteString("WEBVTT\n\n")
+// TrimCues intersects cues with [from,to) and rebases them to the start of a clip.
+func TrimCues(cues []Cue, from, to int64) []Cue {
+	trimmed := make([]Cue, 0)
 	for _, cue := range cues {
 		if cue.End <= from || cue.Start >= to {
 			continue
 		}
-		writeTime(&out, max(from, cue.Start)-from)
+		cue.Start = max(from, cue.Start) - from
+		cue.End = min(to, cue.End) - from
+		trimmed = append(trimmed, cue)
+	}
+	return trimmed
+}
+
+// VTT trims cues to [from,to) and makes from the new player time zero.
+func VTT(cues []Cue, from, to int64) string {
+	var out strings.Builder
+	out.WriteString("WEBVTT\n\n")
+	for _, cue := range TrimCues(cues, from, to) {
+		writeTime(&out, cue.Start)
 		out.WriteString(" --> ")
-		writeTime(&out, min(to, cue.End)-from)
+		writeTime(&out, cue.End)
 		out.WriteByte('\n')
 		out.WriteString(cue.Text)
 		out.WriteString("\n\n")

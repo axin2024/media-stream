@@ -147,12 +147,15 @@ func readEdit(ctx context.Context, db queryer, caller Identity, id string, publi
 	return scanEdit(db.QueryRowContext(ctx, query, caller.Tenant, id, caller.Channel, caller.Channel, caller.Session, caller.Session))
 }
 
+func ValidEditRange(from, to int64) bool {
+	return from >= 0 && to > from && to <= 172_800_000 && to-from <= 1_800_000
+}
+
 func (s *Store) CreateEdit(ctx context.Context, caller Identity, id, idempotency string, request EditRequest) (Edit, error) {
 	if caller.Role != "owner" && caller.Role != "editor" {
 		return Edit{}, ErrDenied
 	}
-	if !requestKey.MatchString(idempotency) || request.Revision < 1 || request.FromMS < 0 || request.ToMS <= request.FromMS ||
-		request.ToMS > 172_800_000 || request.ToMS-request.FromMS > 1_800_000 ||
+	if !requestKey.MatchString(idempotency) || request.Revision < 1 || !ValidEditRange(request.FromMS, request.ToMS) ||
 		(request.VisibleUntil != nil && (!request.VisibleUntil.After(time.Now()) || request.VisibleUntil.Year() > 2099)) {
 		return Edit{}, ErrInvalid
 	}

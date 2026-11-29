@@ -107,9 +107,19 @@
               <button class="secondary">导入字幕</button>
             </form>
             <form id="edit-form">
-              <label>起点（秒） <input name="from" type="number" step=".001" min="0" value="20" required></label>
-              <label>终点（秒） <input name="to" type="number" step=".001" min="0" value="40" required></label>
+              <label>入点（秒） <input id="clip-from" name="from" type="number" step=".001" min="0" required></label>
+              <label>出点（秒） <input id="clip-to" name="to" type="number" step=".001" min="0" required></label>
+              <div class="clip-timeline">
+                <div class="clip-ruler" aria-hidden="true"><span id="clip-range" hidden></span></div>
+                <p><output id="clip-cut-points" for="clip-from clip-to"></output><span id="clip-recording-duration"></span></p>
+              </div>
               <label>字幕轨 <select name="caption" id="edit-caption"><option value="">无</option></select></label>
+              <button type="button" id="clip-preview-open" class="secondary" disabled>预览字幕</button>
+              <section id="clip-preview" class="clip-preview" aria-label="字幕预览" hidden>
+                <label>剪辑内预览位置 <input id="clip-playhead" type="range" min="0" max="1" step="1" value="0"></label>
+                <output id="clip-caption-time" for="clip-playhead"></output>
+                <div id="clip-caption-cue" class="clip-caption-cue" role="status"></div>
+              </section>
               <button>提交剪辑</button>
             </form>
             <form id="visibility-form">

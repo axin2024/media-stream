@@ -40,6 +40,7 @@ API 使用 JSON，接入片段使用 MPEG-TS，字幕文件使用 WebVTT。所�
 | `POST /api/visibility-batches/{key}/execute` | 执行首个待处理项起的剩余项目，重复执行时保留已保存结果 |
 | `POST /api/recordings/{id}/captions/{lang}` | `Idempotency-Key` 与 WebVTT，返回字幕轨版本 |
 | `GET /api/recordings/{id}/captions` | 每个语言的最新字幕版本 |
+| `GET /api/recordings/{id}/captions/{caption}/preview?from_ms=&to_ms=` | 编辑和所有者可按剪辑入出点预览已授权的字幕轨。返回相对入点的 `start_ms`、`end_ms` 和字幕文本。 |
 | `POST /api/recordings/{id}/edits` | `Idempotency-Key`、`recording_revision`、`from_ms`、`to_ms`、可选 `caption_id` 和 `visible_until` |
 | `GET /api/recordings/{id}/edits?after=` | 该回放的剪辑及稳定键游标 |
 | `GET /api/edits/{id}` | 剪辑状态、来源回放及实际切点 |

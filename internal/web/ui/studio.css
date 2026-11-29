@@ -54,6 +54,16 @@ summary{cursor:pointer;font-weight:650;color:var(--green)}
 .panel form label{display:grid;align-content:end;gap:4px;min-width:0;color:var(--muted);font-size:13px}
 .panel form label>input:not([type="checkbox"]),.panel form label>select{width:100%}
 .panel form button{align-self:end}
+.clip-timeline,.clip-preview{grid-column:1/-1;min-width:0}
+.clip-ruler{position:relative;height:.7rem;margin:.28rem 0;border-radius:4px;background:#e4ebe5}
+.clip-ruler span{position:absolute;inset-block:0;min-width:2px;border-radius:4px;background:var(--green)}
+.clip-timeline p{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.25rem 1rem;color:var(--muted);font-size:.8rem}
+.clip-timeline output{color:var(--ink);font-weight:600}
+.clip-preview{display:grid;gap:6px;padding:10px;border:1px solid var(--rule);border-radius:7px}
+.clip-preview input{padding-inline:0;accent-color:var(--green)}
+.clip-preview output{font-size:.8rem;color:var(--muted)}
+.clip-caption-cue{min-height:2.6rem;padding:.6rem;background:#23382f;color:#fff;border-radius:4px;text-align:center;white-space:pre-line;overflow-wrap:anywhere}
+.clip-caption-cue p{margin:0}
 .directory form{grid-template-columns:1fr}
 .buttons{justify-content:flex-start;flex-wrap:wrap;margin-top:10px}
 #operation-empty{margin-top:8px}
