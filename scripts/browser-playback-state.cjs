@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { chromium } = require(process.env.MEDIA_REHEARSAL_PLAYWRIGHT || 'playwright');
 
@@ -54,6 +55,38 @@ async function run() {
       assert.deepEqual(errors, []);
       if (evidence) await stage.screenshot({path: join(evidence, `expired-playback-${width}.png`)});
       results.push({width, empty_channel: 'Reserved studio', expired_channel: 'Acceptance studio', player_reset: true});
+    }
+    if (process.env.MEDIA_PLAYBACK_WORKBENCH_VIEWER) {
+      const {checkWorkbench} = require(join(process.env.V3_QA_DIR, 'workbench-qa.cjs'));
+      const firstFrames = [];
+      await checkWorkbench(chromium, browser, {
+        project: 'media-stream', target: origin, output: join(evidence, 'workbench'),
+        executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
+        content: '#selection-title', control: '#watch', expectedText: 'Acceptance studio',
+        prepare: async page => {
+          await page.locator('#token').fill(process.env.MEDIA_PLAYBACK_WORKBENCH_VIEWER);
+          await page.getByRole('button', {name: '连接', exact: true}).press('Enter');
+          await page.locator('#recordings').getByRole('button', {name: /^Acceptance studio.*已发布$/}).press('Enter');
+          await page.locator('#selection-title').filter({hasText: /^Acceptance studio$/}).waitFor();
+          await page.locator('#watch:not([disabled])').waitFor();
+        },
+        exercise: async (page, mode) => {
+          await page.locator('#watch').evaluate(watch => {
+            const player = document.querySelector('#player');
+            player.muted = true;
+            watch.addEventListener('click', () => {
+              const started = performance.now();
+              player.requestVideoFrameCallback(now => { window.__v3FirstPlaybackFrameMs = now - started; });
+            }, {once: true, capture: true});
+          });
+          await page.keyboard.press('Enter');
+          await page.waitForFunction(() => document.querySelector('#player').currentTime > 0);
+          await page.waitForFunction(() => Number.isFinite(window.__v3FirstPlaybackFrameMs));
+          firstFrames.push({mode, milliseconds: await page.evaluate(() => Math.round(window.__v3FirstPlaybackFrameMs))});
+        },
+        milestones: ['navigation', 'independent viewer authentication', 'published recording title visible'],
+      });
+      writeFileSync(join(evidence, 'first-playback-frames.json'), `${JSON.stringify({recording, firstFrames}, null, 2)}\n`);
     }
     console.log(JSON.stringify({chromium: browser.version(), recording, checks: results}));
   } finally {

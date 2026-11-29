@@ -16,7 +16,12 @@ import (
 
 func verifyPlaybackStates(t *testing.T, client testClient, db *catalog.Store, dsn, owner, recording, script string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	qa := os.Getenv("V3_QA_DIR") != "" && os.Getenv("MEDIA_PLAYBACK_EVIDENCE") != ""
+	timeout := 45 * time.Second
+	if qa {
+		timeout = 150 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
 	client.request("POST", "/api/channels", owner, jsonInput(t, catalog.Channel{
 		Key: "quiet", Title: "Reserved studio", From: time.Now().Add(-time.Minute), Until: time.Now().Add(time.Hour),
@@ -27,6 +32,11 @@ func verifyPlaybackStates(t *testing.T, client testClient, db *catalog.Store, ds
 	defer server.Close()
 	cmd := exec.CommandContext(ctx, "node", script)
 	cmd.Env = append(os.Environ(), "MEDIA_PLAYBACK_ORIGIN="+server.URL, "MEDIA_PLAYBACK_RECORDING="+recording, "MEDIA_PLAYBACK_VIEWER="+viewer.Secret)
+	if qa {
+		workbenchViewer, err := db.Provision(ctx, "studio", "playback-workbench", "viewer", "", time.Now().Add(time.Hour))
+		must(t, err)
+		cmd.Env = append(cmd.Env, "MEDIA_PLAYBACK_WORKBENCH_VIEWER="+workbenchViewer.Secret)
+	}
 	cmd.Stderr = os.Stderr
 	out, err := cmd.StdoutPipe()
 	must(t, err)
