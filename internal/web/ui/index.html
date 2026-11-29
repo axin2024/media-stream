@@ -123,7 +123,13 @@
         </section>
         <section class="panel ledger">
           <h2>质量与事件</h2>
+          <h3 id="quality-total-heading" hidden>会话累计与当前作业</h3>
           <dl id="quality-summary" class="quality-summary"></dl>
+          <div id="quality-playback" hidden>
+            <h3>播放质量 · 最近 15 分钟</h3>
+            <p id="quality-window"></p>
+            <div id="quality-renditions" class="quality-renditions"></div>
+          </div>
           <ol id="events" class="events"></ol>
           <button id="events-more" class="secondary" hidden>加载后续事件</button>
         </section>

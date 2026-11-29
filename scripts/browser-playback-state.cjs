@@ -36,6 +36,8 @@ async function run() {
       await stage.getByRole('heading', {name: 'Acceptance studio', exact: true}).waitFor();
       await video.waitFor();
       await video.evaluate(node => { node.muted = true; });
+      const startup = page.waitForResponse(response => response.request().method() === 'POST' &&
+        new URL(response.url()).pathname === '/api/sessions/' + recording + '/quality' && response.request().postDataJSON()?.kind === 'startup');
       await control.press('Enter');
       await page.waitForFunction(() => document.querySelector('#player').currentTime > 0);
       const quality = stage.locator('#quality-level');
@@ -47,6 +49,9 @@ async function run() {
         return !quality.hidden && video.videoHeight > 0 && quality.textContent === '当前清晰度 ' + video.videoHeight + 'p';
       });
       const initialQuality = await decoded.textContent();
+      const signal = await startup;
+      assert.equal(signal.status(), 200);
+      assert.equal(signal.request().postDataJSON().video_height, Number(initialQuality.match(/(\d+)p$/)[1]));
       if (evidence) await stage.screenshot({path: join(evidence, `decoded-quality-${width}.png`)});
       pages.push({width, page, stage, control, status, video, errors, initialQuality});
     }

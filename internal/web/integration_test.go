@@ -226,6 +226,7 @@ func TestMySQLFFmpegHTTPPlaybackAndClip(t *testing.T) {
 		t.Fatalf("missing subtitle group: %s", master)
 	}
 	client.request("GET", vod+"/captions/"+caption.ID+".vtt", viewer, nil, nil, 200)
+	verifyRenditionQuality(t, client, dsn, id, rec.ID, owner, viewer, outsider)
 	if script := os.Getenv("MEDIA_STREAM_TEST_PLAYBACK_BROWSER"); script != "" {
 		verifyPlaybackStates(t, client, db, dsn, owner, rec.ID, script)
 	}
@@ -282,4 +283,53 @@ func TestMySQLFFmpegHTTPPlaybackAndClip(t *testing.T) {
 	}
 	t.Logf("live→backup→VOD→MP4 with two cue trims, %d bytes served, %d origin errors",
 		measurements.EgressBytes, measurements.EgressErrors)
+}
+
+func verifyRenditionQuality(t *testing.T, client testClient, dsn, session, recording, owner, viewer, outsider string) {
+	t.Helper()
+	route := "/api/sessions/" + session + "/quality"
+	post := func(token string, signal catalog.QoE, want int) *httptest.ResponseRecorder {
+		return client.request("POST", route, token, jsonInput(t, signal), nil, want)
+	}
+	start := catalog.QoE{Device: "fixture", Key: "quality-start", Kind: "startup", VideoHeight: 360}
+	if parsed[map[string]bool](t, post(viewer, start, 200))["replay"] ||
+		!parsed[map[string]bool](t, post(viewer, start, 200))["replay"] {
+		t.Fatal("playback signal idempotency receipt did not match the retry")
+	}
+	conflict := start
+	conflict.VideoHeight = 720
+	post(viewer, conflict, 409)
+	post(outsider, catalog.QoE{Device: "fixture", Key: "unauthorized", Kind: "startup", VideoHeight: 360}, 404)
+	post(viewer, catalog.QoE{Device: "fixture", Key: "quality-stall", Kind: "stall", Duration: 137, VideoHeight: 360}, 200)
+	post(viewer, catalog.QoE{Device: "fixture", Key: "quality-error", Kind: "error"}, 200)
+	post(viewer, catalog.QoE{Device: "fixture", Key: "old-start", Kind: "startup", Duration: 250, VideoHeight: 720}, 200)
+	post(viewer, catalog.QoE{Device: "fixture", Key: "heartbeat", Kind: "heartbeat", VideoHeight: 720}, 200)
+	post(viewer, catalog.QoE{Device: "fixture", Key: "bad-height", Kind: "startup", VideoHeight: 4_321}, 400)
+	conn, err := sql.Open("mysql", dsn)
+	must(t, err)
+	defer conn.Close()
+	_, err = conn.ExecContext(t.Context(), `UPDATE qoe_events SET recorded_at=UTC_TIMESTAMP(6)-INTERVAL 16 MINUTE
+		WHERE session_id=? AND event_key='old-start'`, session)
+	must(t, err)
+	client.request("GET", route, viewer, nil, nil, 403)
+	value := parsed[catalog.Measurements](t, client.request("GET", route, owner, nil, nil, 200))
+	window := value.Playback
+	want := []catalog.RenditionQoE{
+		{PlayerErrors: 1},
+		{VideoHeight: 360, Starts: 1, Stalls: 1, StalledMS: 137},
+		{VideoHeight: 720},
+	}
+	if window.Until.Sub(window.From) != 15*time.Minute || len(window.Renditions) != len(want) ||
+		value.Starts != 2 || value.StartupMS != 250 || value.Stalls != 1 || value.PlayerErrors != 1 {
+		t.Fatalf("unexpected sampling window or lifetime totals: %+v", value)
+	}
+	for i, rendition := range window.Renditions {
+		if rendition != want[i] {
+			t.Fatalf("wrong rendition sample: got %+v, want %+v", rendition, want[i])
+		}
+	}
+	if script := os.Getenv("MEDIA_STREAM_TEST_QUALITY_BROWSER"); script != "" {
+		verifyStudioBrowser(t, client, script, "MEDIA_QUALITY_OWNER="+owner, "MEDIA_QUALITY_RECORDING="+recording)
+	}
+	t.Log("15-minute rendition window preserves true zero, missing height and omitted older sample; lifetime totals remain intact")
 }

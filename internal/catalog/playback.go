@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"sort"
 	"time"
 )
 
@@ -238,16 +239,18 @@ func (s *Store) Events(ctx context.Context, caller Identity, id string, after ui
 }
 
 type QoE struct {
-	Device    string `json:"device"`
-	Key       string `json:"event_key"`
-	Kind      string `json:"kind"`
-	Duration  int64  `json:"duration_ms"`
-	MediaTime int64  `json:"media_ms"`
+	Device      string `json:"device"`
+	Key         string `json:"event_key"`
+	Kind        string `json:"kind"`
+	Duration    int64  `json:"duration_ms"`
+	MediaTime   int64  `json:"media_ms"`
+	VideoHeight int    `json:"video_height,omitempty"`
 }
 
 func (s *Store) RecordQoE(ctx context.Context, caller Identity, id string, input QoE) (bool, error) {
 	if !identifier.MatchString(input.Device) || !requestKey.MatchString(input.Key) || input.Duration < 0 ||
-		input.Duration > 3_600_000 || input.MediaTime < 0 || input.MediaTime > 172_800_000 {
+		input.Duration > 3_600_000 || input.MediaTime < 0 || input.MediaTime > 172_800_000 ||
+		input.VideoHeight < 0 || input.VideoHeight > 4_320 {
 		return false, ErrInvalid
 	}
 	switch input.Kind {
@@ -258,12 +261,13 @@ func (s *Store) RecordQoE(ctx context.Context, caller Identity, id string, input
 	if _, err := s.Playback(ctx, caller, id, false); err != nil {
 		return false, err
 	}
-	result, err := s.db.ExecContext(ctx, `INSERT INTO qoe_events(session_id,device,event_key,kind,duration_ms,media_ms)
-		VALUES(?,?,?,?,?,?)`, id, input.Device, input.Key, input.Kind, input.Duration, input.MediaTime)
+	result, err := s.db.ExecContext(ctx, `INSERT INTO qoe_events(session_id,device,event_key,kind,duration_ms,media_ms,video_height)
+		VALUES(?,?,?,?,?,?,?)`, id, input.Device, input.Key, input.Kind, input.Duration, input.MediaTime, input.VideoHeight)
 	if duplicate(err) {
 		var current QoE
-		err := s.db.QueryRowContext(ctx, "SELECT device,event_key,kind,duration_ms,media_ms FROM qoe_events WHERE session_id=? AND device=? AND event_key=?",
-			id, input.Device, input.Key).Scan(&current.Device, &current.Key, &current.Kind, &current.Duration, &current.MediaTime)
+		err := s.db.QueryRowContext(ctx, `SELECT device,event_key,kind,duration_ms,media_ms,video_height FROM qoe_events
+			WHERE session_id=? AND device=? AND event_key=?`, id, input.Device, input.Key).
+			Scan(&current.Device, &current.Key, &current.Kind, &current.Duration, &current.MediaTime, &current.VideoHeight)
 		if err == nil && current != input {
 			err = ErrConflict
 		}
@@ -276,19 +280,35 @@ func (s *Store) RecordQoE(ctx context.Context, caller Identity, id string, input
 }
 
 type Measurements struct {
-	Session      string `json:"session_id"`
+	Session      string         `json:"session_id"`
+	Starts       uint64         `json:"starts"`
+	StartupMS    uint64         `json:"startup_ms"`
+	Stalls       uint64         `json:"stalls"`
+	StalledMS    uint64         `json:"stalled_ms"`
+	PlayerErrors uint64         `json:"player_errors"`
+	IngressBytes uint64         `json:"ingress_bytes"`
+	EgressBytes  uint64         `json:"egress_bytes"`
+	Requests     uint64         `json:"media_requests"`
+	EgressErrors uint64         `json:"egress_errors"`
+	Switches     uint64         `json:"switches"`
+	WaitingJobs  uint64         `json:"waiting_jobs"`
+	FailedJobs   uint64         `json:"failed_jobs"`
+	Playback     PlaybackWindow `json:"playback_window"`
+}
+
+type PlaybackWindow struct {
+	From       time.Time      `json:"from"`
+	Until      time.Time      `json:"until"`
+	Renditions []RenditionQoE `json:"renditions"`
+}
+
+type RenditionQoE struct {
+	VideoHeight  int    `json:"video_height"`
 	Starts       uint64 `json:"starts"`
 	StartupMS    uint64 `json:"startup_ms"`
 	Stalls       uint64 `json:"stalls"`
 	StalledMS    uint64 `json:"stalled_ms"`
 	PlayerErrors uint64 `json:"player_errors"`
-	IngressBytes uint64 `json:"ingress_bytes"`
-	EgressBytes  uint64 `json:"egress_bytes"`
-	Requests     uint64 `json:"media_requests"`
-	EgressErrors uint64 `json:"egress_errors"`
-	Switches     uint64 `json:"switches"`
-	WaitingJobs  uint64 `json:"waiting_jobs"`
-	FailedJobs   uint64 `json:"failed_jobs"`
 }
 
 func (s *Store) Measure(ctx context.Context, caller Identity, id string) (Measurements, error) {
@@ -302,8 +322,14 @@ func (s *Store) Measure(ctx context.Context, caller Identity, id string) (Measur
 	value := Measurements{Session: id}
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(CASE WHEN kind='startup' THEN 1 END),
 		COALESCE(SUM(CASE WHEN kind='startup' THEN duration_ms END),0),COUNT(CASE WHEN kind='stall' THEN 1 END),
-		COALESCE(SUM(CASE WHEN kind='stall' THEN duration_ms END),0),COUNT(CASE WHEN kind='error' THEN 1 END)
-		FROM qoe_events WHERE session_id=?`, id).Scan(&value.Starts, &value.StartupMS, &value.Stalls, &value.StalledMS, &value.PlayerErrors); err != nil {
+		COALESCE(SUM(CASE WHEN kind='stall' THEN duration_ms END),0),COUNT(CASE WHEN kind='error' THEN 1 END),UTC_TIMESTAMP(6)
+		FROM qoe_events WHERE session_id=?`, id).Scan(&value.Starts, &value.StartupMS, &value.Stalls, &value.StalledMS,
+		&value.PlayerErrors, &value.Playback.Until); err != nil {
+		return Measurements{}, err
+	}
+	value.Playback.From = value.Playback.Until.Add(-15 * time.Minute)
+	value.Playback.Renditions, err = s.renditionQoE(ctx, stream, value.Playback)
+	if err != nil {
 		return Measurements{}, err
 	}
 	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(ingress_bytes),0),COALESCE(SUM(egress_bytes),0),
@@ -318,6 +344,35 @@ func (s *Store) Measure(ctx context.Context, caller Identity, id string) (Measur
 	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM session_events WHERE session_id=? AND kind='input_selected'
 		AND JSON_UNQUOTE(JSON_EXTRACT(details,'$.previous'))<>''`, id).Scan(&value.Switches)
 	return value, err
+}
+
+func (s *Store) renditionQoE(ctx context.Context, stream Session, window PlaybackWindow) ([]RenditionQoE, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT video_height,COUNT(CASE WHEN kind='startup' THEN 1 END),
+		COALESCE(SUM(CASE WHEN kind='startup' THEN duration_ms END),0),COUNT(CASE WHEN kind='stall' THEN 1 END),
+		COALESCE(SUM(CASE WHEN kind='stall' THEN duration_ms END),0),COUNT(CASE WHEN kind='error' THEN 1 END)
+		FROM qoe_events WHERE session_id=? AND recorded_at>=? AND recorded_at<? AND kind IN ('startup','stall','error')
+		GROUP BY video_height`, stream.ID, window.From, window.Until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	counts := map[int]RenditionQoE{}
+	for _, profile := range Profiles(stream.Preset) {
+		counts[profile.Height] = RenditionQoE{VideoHeight: profile.Height}
+	}
+	for rows.Next() {
+		var item RenditionQoE
+		if err := rows.Scan(&item.VideoHeight, &item.Starts, &item.StartupMS, &item.Stalls, &item.StalledMS, &item.PlayerErrors); err != nil {
+			return nil, err
+		}
+		counts[item.VideoHeight] = item
+	}
+	result := make([]RenditionQoE, 0, len(counts))
+	for _, item := range counts {
+		result = append(result, item)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].VideoHeight < result[j].VideoHeight })
+	return result, rows.Err()
 }
 
 type Usage struct {

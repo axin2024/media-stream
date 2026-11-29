@@ -266,7 +266,8 @@ async function select(channel, recording) {
   state.eventCursor = 0;
   state.editCursor = '';
   resetPlayer();
-  for (const id of ['events', 'quality-summary', 'edits']) $(id).replaceChildren();
+  for (const id of ['events', 'edits']) $(id).replaceChildren();
+  clearQuality();
   for (const id of ['events-more', 'edits-more']) $(id).hidden = true;
   clearGrants();
   renderSelection();
@@ -340,23 +341,23 @@ function blockPlayback(status) {
   state.playbackBlocked = status;
   state.session = null;
   resetPlayer();
-  for (const id of ['events', 'quality-summary', 'edits']) $(id).replaceChildren();
+  for (const id of ['events', 'edits']) $(id).replaceChildren();
+  clearQuality();
   $('events-more').hidden = true;
   $('edits-more').hidden = true;
   clearGrants();
   renderSelection();
 }
 
-async function quality(id, generation) {
-  const value = await api('/api/sessions/' + id + '/quality');
-  if (generation !== state.selection) return;
-  const pairs = [
-    ['源切换', value.switches], ['排队或转码中', value.waiting_jobs], ['失败作业', value.failed_jobs],
-    ['平均起播', value.starts ? seconds(Math.round(value.startup_ms / value.starts)) : '—'],
-    ['播放端卡顿', value.stalls + ' 次 · ' + seconds(value.stalled_ms)], ['播放端错误', value.player_errors],
-    ['入口流量', bytes(value.ingress_bytes)], ['出口流量', bytes(value.egress_bytes)], ['出口错误', value.egress_errors],
-  ];
-  const target = $('quality-summary');
+function clearQuality() {
+  $('quality-summary').replaceChildren();
+  $('quality-renditions').replaceChildren();
+  $('quality-window').textContent = '';
+  $('quality-total-heading').hidden = true;
+  $('quality-playback').hidden = true;
+}
+
+function renderQualityFacts(target, pairs) {
   target.replaceChildren();
   for (const [label, text] of pairs) {
     const term = document.createElement('dt');
@@ -365,6 +366,44 @@ async function quality(id, generation) {
     value.textContent = text;
     target.append(term, value);
   }
+}
+
+async function quality(id, generation) {
+  const value = await api('/api/sessions/' + id + '/quality');
+  if (generation !== state.selection) return;
+  renderQualityFacts($('quality-summary'), [
+    ['源切换', value.switches + ' 次'], ['排队或转码中', value.waiting_jobs + ' 个'], ['失败作业', value.failed_jobs + ' 个'],
+    ['平均起播', value.starts ? seconds(Math.round(value.startup_ms / value.starts)) : '缺少起播样本'],
+    ['播放端卡顿', value.stalls + ' 次 · ' + seconds(value.stalled_ms)], ['播放端错误', value.player_errors + ' 次'],
+    ['入口流量', bytes(value.ingress_bytes)], ['出口流量', bytes(value.egress_bytes)], ['出口错误', value.egress_errors + ' 次'],
+  ]);
+  $('quality-total-heading').hidden = false;
+  const period = value.playback_window;
+  if (!period) return;
+  $('quality-window').textContent = `按服务端接收时间（UTC），自 ${period.from} 至 ${period.until}（不含结束时刻）。`;
+  $('quality-renditions').replaceChildren(...period.renditions.map(item => {
+    const section = document.createElement('section');
+    const heading = document.createElement('h4');
+    heading.textContent = item.video_height ? item.video_height + 'p' : '未识别清晰度';
+    section.append(heading);
+    if (!item.starts && !item.stalls && !item.player_errors) {
+      const empty = document.createElement('p');
+      empty.textContent = '无播放质量样本';
+      section.append(empty);
+      return section;
+    }
+    const list = document.createElement('dl');
+    list.className = 'quality-summary';
+    renderQualityFacts(list, [
+      ['起播样本', item.starts + ' 次'],
+      ['平均起播', item.starts ? Math.round(item.startup_ms / item.starts) + ' 毫秒' : '缺少起播样本'],
+      ['卡顿次数', item.stalls + ' 次'], ['卡顿总时长', item.stalled_ms + ' 毫秒'],
+      ['播放器错误', item.player_errors + ' 次'],
+    ]);
+    section.append(list);
+    return section;
+  }));
+  $('quality-playback').hidden = false;
 }
 
 async function recentEvents(id, generation) {
@@ -736,9 +775,9 @@ function showDecodedQuality() {
 player.addEventListener('loadedmetadata', showDecodedQuality);
 player.addEventListener('resize', showDecodedQuality);
 
-function recordSignal(playback, kind, duration) {
+function recordSignal(playback, kind, duration, height = player.videoHeight) {
   const body = {device: state.device, event_key: unique(), kind, duration_ms: Math.round(duration),
-    media_ms: Math.round(Math.max(0, player.currentTime || 0) * 1000)};
+    media_ms: Math.round(Math.max(0, player.currentTime || 0) * 1000), video_height: height};
   const route = '/api/sessions/' + playback.session + '/quality';
   api(route, json('POST', body)).catch((error) => {
     if (!state.token || (error.status && error.status < 500)) return;
@@ -750,6 +789,7 @@ player.addEventListener('waiting', () => {
   const current = state.playback;
   if (!current?.playing || player.paused || player.seeking || current.stall) return;
   current.stall = performance.now();
+  current.stallHeight = player.videoHeight;
 });
 player.addEventListener('seeking', () => {
   if (state.playback) state.playback.stall = 0;
@@ -771,7 +811,7 @@ player.addEventListener('playing', () => {
     current.stall = 0;
     current.stalls++;
     current.total += length;
-    recordSignal(current, 'stall', length);
+    recordSignal(current, 'stall', length, current.stallHeight);
     $('player-stats').textContent = '卡顿 ' + current.stalls + ' 次 · ' + seconds(Math.round(current.total));
   }
 });
