@@ -10,7 +10,7 @@ const state = {
 };
 const labels = {
   waiting: '等待输入', live: '直播中', degraded: '转码降级', switching: '切换中', ending: '归档中',
-  archived: '已归档', published: '已发布', hidden: '已下架', empty: '无媒体', purged: '已清理',
+  archived: '已归档', capturing: '录制中', published: '已发布', hidden: '已下架', empty: '无媒体', purged: '已清理',
   queued: '排队中', running: '处理中', failed: '失败', primary: '主路', backup: '备路',
 };
 const eventLabels = {
@@ -93,6 +93,10 @@ function role(...roles) {
   return roles.includes(state.me?.role);
 }
 
+function recordingPlayable(item) {
+  return item?.state === 'published' && (!item.visible_until || Date.parse(item.visible_until) > Date.now());
+}
+
 function resetPlayer() {
   state.playback = null;
   if (state.hls) state.hls.destroy();
@@ -117,11 +121,19 @@ async function refreshDirectory(reset = true, part = 'all') {
     $('channels-more').hidden = !page.next;
   }
   if (part !== 'channels') {
-    const page = await api('/api/recordings?before=' + encodeURIComponent(reset ? '' : state.recordingCursor));
-    if (reset) $('recordings').replaceChildren();
+    const page = await api('/api/recordings?include_active=1&before=' + encodeURIComponent(reset ? '' : state.recordingCursor));
+    const list = $('recordings');
+    const focused = reset && list.contains(document.activeElement) ? document.activeElement.dataset.recordingId : '';
+    if (reset) list.replaceChildren();
     for (const item of page.items) {
       const when = new Date(item.created_at).toLocaleDateString('zh-CN');
-      const row = point($('recordings'), item.channel_title + ' · ' + when + ' · ' + labels[item.state], () => select(null, item));
+      const availability = item.state === 'capturing' ? labels.capturing : recordingPlayable(item) ? '可播 · 已发布' :
+        '不可用 · ' + (item.state === 'published' ? '已到期' : labels[item.state]);
+      const row = point(list, item.channel_title + ' · ' + when + ' · ' + availability, () => select(null, item));
+      const button = row.firstElementChild;
+      button.dataset.recordingId = item.id;
+      button.setAttribute('aria-pressed', String(item.id === state.recording?.id));
+      if (item.id === focused) button.focus({preventScroll: true});
       if (role('owner', 'editor') && (item.state === 'published' || state.batchTargets.has(item.id))) {
         const check = document.createElement('input');
         check.type = 'checkbox';
@@ -140,7 +152,7 @@ async function refreshDirectory(reset = true, part = 'all') {
         row.prepend(check);
       }
     }
-    if (reset && !page.items.length) rawText($('recordings'), '当前没有回放');
+    if (reset && !page.items.length) rawText(list, '当前没有回放');
     state.recordingCursor = page.next;
     $('recordings-more').hidden = !page.next;
   }
@@ -282,8 +294,9 @@ function renderSelection() {
   $('selection-title').textContent = recording?.channel_title || channel?.title || '选择频道或回放';
   $('state').textContent = state.playbackBlocked === 403 ? '授权失效' : state.playbackBlocked === 404 ? '不可用' :
     labels[recording?.state || stream?.state] || (channel ? '已预约' : '待选择');
+  const capture = recording?.state === 'capturing';
   const canPlay = !state.playbackBlocked && stream && stream.next_sequence > 0 &&
-    (recording ? recording.state === 'published' : stream.state !== 'archived');
+    (recording && !capture ? recordingPlayable(recording) : stream.state !== 'archived');
   const message = $('player-availability');
   const text = state.playbackBlocked === 403 ? '播放授权已失效，请重新连接。' :
     state.playbackBlocked === 404 ? '当前回放已不可用。' :
@@ -309,11 +322,12 @@ function renderSelection() {
 async function refreshSelection(collectDetails = false) {
   const generation = state.selection;
   const session = state.recording?.session_id || state.channel?.session_id;
+  const wasCapturing = state.recording?.state === 'capturing';
   if (!session) return;
   let value;
   let recording;
   try {
-    if (state.recording) recording = await api('/api/recordings/' + encodeURIComponent(state.recording.id));
+    if (state.recording) recording = await api('/api/recordings/' + encodeURIComponent(state.recording.id) + '?include_active=1');
     value = await api('/api/sessions/' + session);
   } catch (error) {
     if (generation !== state.selection) return;
@@ -323,7 +337,8 @@ async function refreshSelection(collectDetails = false) {
   }
   if (generation !== state.selection) return;
   if (recording) state.recording = recording;
-  if (recording && recording.state !== 'published' && state.playback) resetPlayer();
+  const captureFinished = wasCapturing && recording?.state !== 'capturing';
+  if (state.playback && recording && (captureFinished || (recording.state !== 'capturing' && !recordingPlayable(recording)))) resetPlayer();
   state.playbackBlocked = 0;
   state.session = value;
   if (value.state === 'ending' || value.state === 'archived') clearGrants();
@@ -331,7 +346,8 @@ async function refreshSelection(collectDetails = false) {
   if (role('owner', 'director', 'editor', 'operator')) {
     await Promise.all([recentEvents(session, generation), quality(session, generation)]);
   }
-  if (!state.recording || !collectDetails || generation !== state.selection) return;
+  if (captureFinished && generation === state.selection) await refreshDirectory(true, 'recordings');
+  if (!state.recording || state.recording.state === 'capturing' || (!collectDetails && !captureFinished) || generation !== state.selection) return;
   await listEdits(true, generation);
   if (state.recording.state === 'published') await listCaptions(generation);
 }
@@ -723,7 +739,7 @@ runOn($('visibility-form'), 'submit', () => visibility(false, new Date($('visibi
 runOn($('watch'), 'click', async () => {
   resetPlayer();
   const session = state.session;
-  const url = '/media/' + (state.recording ? 'vod' : 'live') + '/' + session.id + '/index.m3u8';
+  const url = '/media/' + (state.recording && state.recording.state !== 'capturing' ? 'vod' : 'live') + '/' + session.id + '/index.m3u8';
   state.playback = {started: performance.now(), session: session.id, playing: false, stall: 0, stalls: 0, total: 0, errors: 0};
   if (window.Hls?.isSupported()) {
     const hls = new Hls({enableWorker: true, liveSyncDurationCount: 2, liveMaxLatencyDurationCount: 6});
@@ -824,7 +840,7 @@ setInterval(async () => {
   state.refreshing = true;
   try {
     await refreshSelection();
-    if (!state.playbackBlocked && state.recording && state.editCursor === '') await listEdits(true, state.selection);
+    if (!state.playbackBlocked && state.recording && state.recording.state !== 'capturing' && state.editCursor === '') await listEdits(true, state.selection);
   } catch (error) {
     if (error.status && error.status !== 404) note(error.message, true);
   } finally {

@@ -12,12 +12,20 @@ import (
 )
 
 func (s *Server) recordings(w http.ResponseWriter, r *http.Request, id catalog.Identity) {
-	values, err := s.DB.Recordings(r.Context(), id, r.URL.Query().Get("before"))
+	list := s.DB.Recordings
+	if r.URL.Query().Get("include_active") == "1" {
+		list = s.DB.RecordingDirectory
+	}
+	values, err := list(r.Context(), id, r.URL.Query().Get("before"))
 	respond(s, w, r, 200, page(values, func(v catalog.Recording) string { return v.ID }), err)
 }
 
 func (s *Server) recording(w http.ResponseWriter, r *http.Request, id catalog.Identity) {
-	value, err := s.DB.Recording(r.Context(), id, r.PathValue("id"))
+	read := s.DB.Recording
+	if r.URL.Query().Get("include_active") == "1" {
+		read = s.DB.RecordingDirectoryEntry
+	}
+	value, err := read(r.Context(), id, r.PathValue("id"))
 	respond(s, w, r, 200, value, err)
 }
 

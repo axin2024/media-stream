@@ -26,6 +26,37 @@ func verifyStudioBrowser(t *testing.T, client testClient, script string, setting
 	must(t, cmd.Run())
 }
 
+func verifyRecordingDirectory(t *testing.T, client testClient, script, editor, viewer, capture string, finish func()) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
+	defer cancel()
+	server := httptest.NewServer(client.handler)
+	defer server.Close()
+	cmd := exec.CommandContext(ctx, "node", script)
+	cmd.Env = append(os.Environ(), "MEDIA_STUDIO_TEST_ORIGIN="+server.URL, "MEDIA_DIRECTORY_EDITOR="+editor,
+		"MEDIA_DIRECTORY_VIEWER="+viewer, "MEDIA_DIRECTORY_CAPTURE="+capture)
+	cmd.Stderr = os.Stderr
+	output, err := cmd.StdoutPipe()
+	must(t, err)
+	must(t, cmd.Start())
+	defer func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}()
+	lines := bufio.NewScanner(output)
+	if !lines.Scan() || lines.Text() != "recording" {
+		t.Fatal("The browser did not verify the recording and archive states.")
+	}
+	finish()
+	for lines.Scan() {
+		t.Log(lines.Text())
+	}
+	must(t, lines.Err())
+	must(t, cmd.Wait())
+}
+
 func verifyPlaybackStates(t *testing.T, client testClient, db *catalog.Store, dsn, owner, recording, script string) {
 	t.Helper()
 	qa := os.Getenv("V3_QA_DIR") != "" && os.Getenv("MEDIA_PLAYBACK_EVIDENCE") != ""

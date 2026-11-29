@@ -45,9 +45,12 @@ func readRecording(ctx context.Context, db queryer, id string, caller Identity, 
 	if lock {
 		query += " FOR UPDATE OF r"
 	}
+	return scanRecording(db.QueryRowContext(ctx, query, caller.Tenant, id, caller.Channel, caller.Channel, caller.Session, caller.Session))
+}
+
+func scanRecording(row scanner) (Recording, error) {
 	var rec Recording
-	err := db.QueryRowContext(ctx, query, caller.Tenant, id, caller.Channel, caller.Channel, caller.Session, caller.Session).
-		Scan(&rec.ID, &rec.Session, &rec.Channel, &rec.State, &rec.Revision, &rec.DurationMS, &rec.CreatedAt, &rec.VisibleUntil, &rec.Title)
+	err := row.Scan(&rec.ID, &rec.Session, &rec.Channel, &rec.State, &rec.Revision, &rec.DurationMS, &rec.CreatedAt, &rec.VisibleUntil, &rec.Title)
 	return rec, missing(err)
 }
 
@@ -68,7 +71,10 @@ func (s *Store) Recordings(ctx context.Context, caller Identity, before string) 
 	if caller.Role == "viewer" {
 		query += " AND r.state='published' AND (r.visible_until IS NULL OR r.visible_until>UTC_TIMESTAMP(6))"
 	}
-	query += " ORDER BY r.created_at DESC,r.id DESC LIMIT 101"
+	return s.queryRecordings(ctx, query+" ORDER BY r.created_at DESC,r.id DESC LIMIT 101", args...)
+}
+
+func (s *Store) queryRecordings(ctx context.Context, query string, args ...any) ([]Recording, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -76,9 +82,8 @@ func (s *Store) Recordings(ctx context.Context, caller Identity, before string) 
 	defer rows.Close()
 	result := make([]Recording, 0)
 	for rows.Next() {
-		var rec Recording
-		if err := rows.Scan(&rec.ID, &rec.Session, &rec.Channel, &rec.State, &rec.Revision, &rec.DurationMS,
-			&rec.CreatedAt, &rec.VisibleUntil, &rec.Title); err != nil {
+		rec, err := scanRecording(rows)
+		if err != nil {
 			return nil, err
 		}
 		result = append(result, rec)

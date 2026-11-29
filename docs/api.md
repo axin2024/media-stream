@@ -32,6 +32,7 @@ API 使用 JSON，接入片段使用 MPEG-TS，字幕文件使用 WebVTT。所�
 | `GET /api/sessions/{id}/segments?from=` | 最多 100 个媒体序号的各档索引、源偏移、媒体偏移和切换间隙 |
 | `GET /api/recordings?before=` | 当前角色可见回放 |
 | `GET /api/recordings/{id}` | 回放版本和可见性 |
+| 两个回放读取接口的 `include_active=1` | 运营角色还可以查看授权范围内已有可播分片的录制中会话。目录按会话开始时间排序，录制归档后仍使用同一会话编号。 |
 | `POST /api/recordings/{id}/visibility` | `revision`、`hide`、可选 RFC3339 `visible_until` |
 | `GET /api/visibility-batches?before=` | 当前操作凭据的批次索引，每页最多 25 条，返回 `next` 游标 |
 | `PUT /api/visibility-batches/{key}` | 保存 1 至 50 项选集和操作参数，返回准备或已有回执 |

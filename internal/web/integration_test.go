@@ -115,6 +115,7 @@ func TestMySQLFFmpegHTTPPlaybackAndClip(t *testing.T) {
 	client.request("GET", origin+"/index.m3u8", primary, nil, nil, 404)
 	client.request("PUT", base+"/input", viewer, bytes.NewReader([]byte("malformed")), nil, 403)
 	client.request("GET", origin+"/index.m3u8", viewer, nil, nil, 503)
+	client.request("GET", "/api/recordings/"+id+"?include_active=1", owner, nil, nil, 404)
 	dir := t.TempDir()
 	assertSource := filepath.Join(dir, "source.mp4")
 	must(t, ffmpeg.Sample(ctx, assertSource, 4, 320, 180))
@@ -177,6 +178,14 @@ func TestMySQLFFmpegHTTPPlaybackAndClip(t *testing.T) {
 	}
 	must(t, worker.Step(ctx))
 	checkNode(0, 0)
+	capturePath := "/api/recordings/" + id
+	client.request("GET", capturePath, owner, nil, nil, 404)
+	client.request("GET", capturePath+"?include_active=1", viewer, nil, nil, 404)
+	client.request("GET", capturePath+"?include_active=1", outsider, nil, nil, 404)
+	capture := parsed[catalog.Recording](t, client.request("GET", capturePath+"?include_active=1", editor, nil, nil, 200))
+	if capture.ID != id || capture.State != "capturing" || capture.DurationMS != 1000 {
+		t.Fatalf("unexpected active recording: %+v", capture)
+	}
 	master := client.request("GET", origin+"/index.m3u8", viewer, nil, nil, 200).Body.String()
 	if !strings.Contains(master, "360p.m3u8") || !strings.Contains(master, "720p.m3u8") {
 		t.Fatalf("incomplete master ladder: %s", master)
@@ -213,6 +222,10 @@ func TestMySQLFFmpegHTTPPlaybackAndClip(t *testing.T) {
 	if rec.DurationMS != 3_000 || rec.State != "published" {
 		t.Fatalf("bad recording: %+v", rec)
 	}
+	directoryRec := parsed[catalog.Recording](t, client.request("GET", capturePath+"?include_active=1", editor, nil, nil, 200))
+	if directoryRec.ID != capture.ID || directoryRec.State != "published" || !directoryRec.CreatedAt.Equal(capture.CreatedAt) {
+		t.Fatalf("recording directory changed identity or order at archive: %+v", directoryRec)
+	}
 	vod := "/media/vod/" + id
 	manifest := client.request("GET", vod+"/360p.m3u8", viewer, nil, nil, 200).Body.String()
 	if !strings.Contains(manifest, "#EXT-X-ENDLIST") || strings.Count(manifest, "#EXTINF:") != 3 {
@@ -229,6 +242,28 @@ func TestMySQLFFmpegHTTPPlaybackAndClip(t *testing.T) {
 	verifyRenditionQuality(t, client, dsn, id, rec.ID, owner, viewer, outsider)
 	if script := os.Getenv("MEDIA_STREAM_TEST_PLAYBACK_BROWSER"); script != "" {
 		verifyPlaybackStates(t, client, db, dsn, owner, rec.ID, script)
+	}
+	if script := os.Getenv("MEDIA_STREAM_TEST_RECORDING_DIRECTORY_BROWSER"); script != "" {
+		openDirectoryExample := func(key, title string) catalog.Opened {
+			client.request("POST", "/api/channels", owner, jsonInput(t, catalog.Channel{
+				Key: key, Title: title, From: time.Now().Add(-time.Minute), Until: time.Now().Add(time.Hour),
+			}), nil, 201)
+			return parsed[catalog.Opened](t, client.request("POST", "/api/channels/"+key+"/sessions", owner, jsonInput(t, open),
+				map[string]string{"Idempotency-Key": "opening-" + key}, 201))
+		}
+		empty := openDirectoryExample("no-input", "Empty archive")
+		client.request("POST", "/api/sessions/"+empty.Session.ID+"/end", owner, nil, nil, 202)
+		must(t, db.Schedule(ctx, empty.Session.ID))
+		active := openDirectoryExample("current", "Current studio")
+		activeBase := "/api/sessions/" + active.Session.ID
+		client.request("PUT", activeBase+"/input", active.Inputs["primary"].Secret, bytes.NewReader(mediaAt(0)),
+			map[string]string{"X-Source-Time-Ms": "0", "X-Source-Duration-Ms": "1000"}, 200)
+		must(t, db.Schedule(ctx, active.Session.ID))
+		must(t, worker.Step(ctx))
+		verifyRecordingDirectory(t, client, script, editor, viewer, active.Session.ID, func() {
+			client.request("POST", activeBase+"/end", owner, nil, nil, 202)
+			must(t, db.Schedule(ctx, active.Session.ID))
+		})
 	}
 	request := catalog.EditRequest{Revision: rec.Revision, FromMS: 800, ToMS: 2_400, Caption: caption.ID}
 	headers := map[string]string{"Idempotency-Key": "edit-1"}
