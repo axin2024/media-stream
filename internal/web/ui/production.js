@@ -1,7 +1,7 @@
 'use strict';
 
 const productionView = {
-  id: '', snapshot: null, slots: [], rundown: null, draft: [], draftChanged: false, drag: -1,
+  id: '', snapshot: null, slots: [], rundown: null, forecast: null, draft: [], draftChanged: false, drag: -1,
   cursor: '', monitorBank: 0, monitors: new Map(), scope: 0,
   pending: null, take: null, busy: false, poll: false, lease: null, players: new Map(),
   asRun: null, archive: null, archiveQuery: '', graphic: '',
@@ -67,6 +67,8 @@ function bindProduction(name, event, callback) {
         productionRenderState();
       }
       if (error.value?.conflict_items?.length) {
+        productionView.forecast = error.value.items;
+        productionRenderRundownTiming();
         $('production-rundown-conflict').textContent = error.value.conflict_items
           .map(item => item.item_id + ' 与 ' + item.against_id + ' 的固定时序冲突（重叠 ' + item.overlap_frames + ' 帧）').join('。');
       }
@@ -123,7 +125,7 @@ function productionReset() {
   productionStopPlayer('production-video');
   productionStopPlayer('production-archive-video');
   if (productionView.graphic) URL.revokeObjectURL(productionView.graphic);
-  Object.assign(productionView, {id: '', snapshot: null, slots: [], rundown: null, draft: [], draftChanged: false,
+  Object.assign(productionView, {id: '', snapshot: null, slots: [], rundown: null, forecast: null, draft: [], draftChanged: false,
     cursor: '', monitorBank: 0, pending: null, take: null, lease: null, asRun: null, archive: null, archiveQuery: '', graphic: ''});
   $('production-selected').hidden = true;
   $('production-graphic-preview').hidden = true;
@@ -181,6 +183,11 @@ function productionRenderState() {
   $('production-frame').textContent = productionTime(value.program_frame);
   const next = productionView.rundown?.items.find(item => item.in_frame > value.program_frame);
   $('production-next').textContent = next ? next.title + ' · ' + productionTime(next.in_frame) : '—';
+  const rundownItems = productionView.rundown?.items ?? [];
+  const current = active && rundownItems.find(item => item.in_frame <= value.program_frame && value.program_frame < item.out_frame);
+  const upcoming = draft ? rundownItems[0] : active ? next : null;
+  $('production-rundown-current').textContent = current ? current.title : draft ? '待开播' : active ? '当前无编排段落' : '已结束';
+  $('production-rundown-next').textContent = upcoming ? upcoming.title + ' · ' + productionTime(upcoming.in_frame) : '—';
   $('production-since').textContent = value.started_at
     ? '开播时间 ' + new Intl.DateTimeFormat('zh-CN', {dateStyle: 'short', timeStyle: 'medium', timeZone: value.timezone}).format(new Date(value.started_at))
     : '时区 ' + value.timezone;
@@ -447,8 +454,28 @@ function productionSetRundown(rundown) {
   productionView.rundown = rundown;
   productionView.draft = rundown.items.map(item => ({...item}));
   productionView.draftChanged = false;
-  $('production-rundown-conflict').textContent = '';
+  productionClearRundownForecast();
   productionRenderRundown();
+}
+
+function productionClearRundownForecast() {
+  productionView.forecast = null;
+  $('production-rundown-conflict').textContent = '';
+}
+
+function productionRenderRundownTiming() {
+  const planned = new Map(productionView.rundown.items.map(item => [item.id, item.in_frame]));
+  const estimated = new Map((productionView.forecast ?? productionView.draft).map(item => [item.id, item.in_frame]));
+  for (const row of $('production-rundown-list').querySelectorAll('[data-item]')) {
+    const inFrame = planned.get(row.dataset.item);
+    const projected = estimated.get(row.dataset.item);
+    const delay = projected - inFrame;
+    row.querySelector('[data-plan]').textContent = inFrame === undefined ? '未编排' : productionTime(inFrame);
+    const prediction = row.querySelector('[data-estimate]');
+    prediction.textContent = projected === undefined ? '—' : productionTime(projected) +
+      (delay > 0 ? ` · 晚 ${delay} 帧` : delay < 0 ? ` · 早 ${-delay} 帧` : '');
+    prediction.dataset.delayed = String(delay > 0);
+  }
 }
 
 function productionMoveSegment(from, to) {
@@ -472,6 +499,7 @@ function productionMoveSegment(from, to) {
     position = item.out_frame + (gaps[index-start] ?? 0);
   }
   productionView.draftChanged = true;
+  productionClearRundownForecast();
   productionRenderRundown();
 }
 
@@ -484,8 +512,10 @@ function productionRundownField(row, item, field, label, choices) {
   input.value = timeField ? productionTime(item[field]) : item[field];
   input.addEventListener('input', () => {
     productionView.draftChanged = true;
+    productionClearRundownForecast();
     if (!timeField) {
       item[field] = input.value;
+      productionRenderRundownTiming();
       return;
     }
     try {
@@ -494,6 +524,7 @@ function productionRundownField(row, item, field, label, choices) {
     } catch (error) {
       input.setCustomValidity(error.message);
     }
+    productionRenderRundownTiming();
   });
   node.append(input);
   row.append(node);
@@ -506,12 +537,28 @@ function productionRenderRundown() {
   list.replaceChildren(...productionView.draft.map((item, index) => {
     const row = productionElement('li');
     row.dataset.item = item.id;
+    const timing = productionElement('dl');
+    timing.className = 'rundown-timing';
+    for (const [field, label] of [['plan', '已确认播入'], ['estimate', '预计播入']]) {
+      const cell = productionElement('div');
+      const value = productionElement('dd');
+      value.dataset[field] = '';
+      cell.append(productionElement('dt', label), value);
+      timing.append(cell);
+    }
+    row.append(timing);
     if (!editable) {
-      row.textContent = productionTime(item.in_frame) + ' – ' + productionTime(item.out_frame) + ' · ' + item.title +
-        ' · ' + productionTitle(item.slot_id) + (item.fixed ? ' · 固定' : '');
+      row.prepend(productionElement('p', item.title + ' · ' + productionTitle(item.slot_id) +
+        ' · 播出 ' + productionTime(item.out_frame) + (item.fixed ? ' · 固定' : '')));
       return row;
     }
     row.draggable = !item.fixed;
+    if (!item.fixed) {
+      const grip = productionElement('span', '⠿');
+      grip.className = 'rundown-drag';
+      grip.setAttribute('aria-hidden', 'true');
+      row.append(grip);
+    }
     row.addEventListener('dragstart', event => {
       productionView.drag = index;
       event.dataTransfer.effectAllowed = 'move';
@@ -540,6 +587,7 @@ function productionRenderRundown() {
       item.fixed = checkbox.checked;
       row.draggable = !item.fixed;
       productionView.draftChanged = true;
+      productionClearRundownForecast();
       productionRenderRundown();
     });
     locked.append(checkbox);
@@ -550,13 +598,19 @@ function productionRenderRundown() {
       control.type = 'button';
       control.className = 'secondary';
       control.setAttribute('aria-label', item.title + ' · ' + label);
+      if (offset) control.dataset.rundownMove = offset;
       control.disabled = offset !== 0 && (item.fixed || !productionView.draft[index + offset] || productionView.draft[index + offset].fixed);
       control.addEventListener('click', () => {
         if (offset) {
           productionMoveSegment(index, index + offset);
+          const moved = Array.from(list.children).find(candidate => candidate.dataset.item === item.id);
+          const next = moved?.querySelector(`[data-rundown-move="${offset}"]:enabled`) ??
+            moved?.querySelector('[data-rundown-move]:enabled');
+          next?.focus({preventScroll: true});
         } else {
           productionView.draft.splice(index, 1);
           productionView.draftChanged = true;
+          productionClearRundownForecast();
           productionRenderRundown();
         }
       });
@@ -566,6 +620,7 @@ function productionRenderRundown() {
     return row;
   }));
   if (!list.children.length) list.append(productionElement('li', '没有已编排段落。'));
+  productionRenderRundownTiming();
   const extend = $('production-extension-form').elements.namedItem('item');
   extend.replaceChildren(...productionView.rundown.items.filter(item => !item.fixed && item.kind === 'live')
     .map(item => new Option(item.title, item.id)));
@@ -574,7 +629,8 @@ function productionRenderRundown() {
 async function productionUpdateRundown(extra) {
   const path = productionPath();
   const scope = productionView.scope;
-  $('production-rundown-conflict').textContent = '';
+  productionClearRundownForecast();
+  productionRenderRundownTiming();
   const draft = await api(path + '/rundown', json('PUT', {expected_revision: productionView.rundown.rundown_rev, ...extra}));
   if (scope !== productionView.scope) return;
   productionSetRundown(draft);
@@ -767,6 +823,7 @@ bindProduction('production-rundown-add', 'click', () => {
   productionView.draft.push({id: 'item-' + unique(), title: '新段落', slot_id: slot.slot_id, kind: slot.kind,
     in_frame: frame, out_frame: frame+125, source_in_frame: 0, fixed: false});
   productionView.draftChanged = true;
+  productionClearRundownForecast();
   productionRenderRundown();
 });
 bindProduction('production-rundown-reset', 'click', async () => productionSetRundown(await api(productionPath() + '/rundown')));

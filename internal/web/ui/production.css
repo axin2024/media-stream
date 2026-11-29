@@ -24,9 +24,16 @@
 .production-monitors button[aria-pressed=true]{background:var(--green);color:#fff}
 #production-monitor-bank{display:block;margin-top:10px}
 .production-rundown,.production-asrun{margin:12px 0 0;max-height:460px;overflow:auto}
+.rundown-clock,.rundown-timing{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin:0;overflow-wrap:anywhere}
+.rundown-clock{position:sticky;top:0;z-index:1;padding:10px 0;background:var(--surface);border-bottom:1px solid var(--rule)}
+.rundown-timing{grid-column:1/-1;margin-bottom:5px}
+.rundown-clock dt,.rundown-timing dt{color:var(--muted);font-size:13px}
+.rundown-clock dd,.rundown-timing dd{margin:2px 0 0;font-variant-numeric:tabular-nums}
+.rundown-timing [data-delayed=true]{color:var(--danger);font-weight:700}
 .production-rundown li,.production-asrun li,#production-graphic-list li,#production-archive-missing li{padding:8px 6px;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}
 .production-rundown li:has(input){display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px 12px}
 .production-rundown li[draggable=true]{cursor:grab}
+.rundown-drag{grid-column:1/-1;justify-self:start;line-height:1;color:var(--muted);font-size:24px;cursor:grab}
 .production-rundown label{display:grid;color:var(--muted);font-size:13px;min-width:0}
 .production-rundown input[type=checkbox]{width:18px;min-height:24px;align-self:center;accent-color:var(--green)}
 .production-rundown .buttons{margin:0}

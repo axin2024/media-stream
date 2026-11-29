@@ -48,6 +48,17 @@ func TestMySQLProductionRehearsal(t *testing.T) {
 		return fixtureJSON[catalog.Rundown](f, "PUT", f.base+"/rundown", director, change, "", status)
 	}
 	plan := change(catalog.RundownChange{Expected: f.production.RundownRev, Items: items}, 200)
+	if script := os.Getenv("MEDIA_STREAM_TEST_RUNDOWN_BROWSER"); script != "" {
+		command := exec.CommandContext(t.Context(), "node", script)
+		command.Env = append(os.Environ(), "STUDIO_TEST_URL="+f.server.URL, "STUDIO_TEST_TOKEN="+director,
+			"STUDIO_TEST_PRODUCTION="+f.production.ID)
+		output, err := command.CombinedOutput()
+		if err != nil {
+			t.Fatalf("rundown browser: %v\n%s", err, output)
+		}
+		t.Log(strings.TrimSpace(string(output)))
+		plan = fixtureJSON[catalog.Rundown](f, "GET", f.base+"/rundown", director, nil, "", 200)
+	}
 	plan = change(catalog.RundownChange{Expected: plan.Revision, Extend: "live", By: 750}, 200)
 	if plan.Items[0].Out != 850 || plan.Items[1].In != 850 || plan.Items[1].Out != 950 || plan.Items[2].In != 1000 {
 		t.Fatalf("A3 incorrect movable or fixed frames: %+v", plan)
