@@ -14,6 +14,18 @@ import (
 	"github.com/axin2024/media-stream/internal/catalog"
 )
 
+func verifyInputGrantDisplay(t *testing.T, client testClient, owner, viewer, script string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	server := httptest.NewServer(client.handler)
+	defer server.Close()
+	cmd := exec.CommandContext(ctx, "node", script)
+	cmd.Env = append(os.Environ(), "MEDIA_GRANTS_ORIGIN="+server.URL, "MEDIA_GRANTS_OWNER="+owner, "MEDIA_GRANTS_VIEWER="+viewer)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	must(t, cmd.Run())
+}
+
 func verifyPlaybackStates(t *testing.T, client testClient, db *catalog.Store, dsn, owner, recording, script string) {
 	t.Helper()
 	qa := os.Getenv("V3_QA_DIR") != "" && os.Getenv("MEDIA_PLAYBACK_EVIDENCE") != ""

@@ -91,6 +91,9 @@ func TestMySQLFFmpegHTTPPlaybackAndClip(t *testing.T) {
 		return value.Secret
 	}
 	owner, viewer, editor, outsider := provision("studio", "owner"), provision("studio", "viewer"), provision("studio", "editor"), provision("other", "viewer")
+	if script := os.Getenv("MEDIA_STREAM_TEST_GRANTS_BROWSER"); script != "" {
+		verifyInputGrantDisplay(t, client, owner, viewer, script)
+	}
 	client.request("GET", "/", "", nil, nil, 200)
 	client.request("GET", "/assets/hls.min.js", "", nil, nil, 200)
 	cookie := client.request("POST", "/api/playback-cookie", viewer, nil, nil, 204).Header().Get("Set-Cookie")

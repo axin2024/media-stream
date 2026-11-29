@@ -58,6 +58,12 @@ summary{cursor:pointer;font-weight:650;color:var(--green)}
 .buttons{justify-content:flex-start;flex-wrap:wrap;margin-top:10px}
 #operation-empty{margin-top:8px}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#edf5ef;padding:10px;border:1px solid var(--rule);border-radius:7px}
+#grants{margin-top:17px}
+#grant-list{display:grid;gap:10px;padding:0;list-style:none}
+#grant-list li{min-width:0;padding:10px;border:1px solid var(--rule);border-radius:7px;overflow-wrap:anywhere}
+#grant-list p{margin:6px 0;color:var(--muted);font-size:13px}
+#grant-list code{display:block;margin:8px 0;overflow-wrap:anywhere}
+#grant-list button{min-height:44px}
 .edits li,.events li,.ops-grid li{padding:8px 0;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}
 #visibility-batch-count,#visibility-batch-status{margin-top:12px;color:var(--muted)}
 #visibility-batch-selection li,#visibility-batch-receipts li{padding:6px 0;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}

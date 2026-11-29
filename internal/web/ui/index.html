@@ -95,7 +95,10 @@
               <button class="secondary">轮换凭据</button>
             </form>
           </div>
-          <pre id="grants" hidden></pre>
+          <section id="grants" aria-labelledby="grants-title" hidden>
+            <h3 id="grants-title">推流凭据</h3>
+            <ul id="grant-list"></ul>
+          </section>
           <div id="recording-actions" hidden>
             <form id="caption-form">
               <label>字幕语言 <input name="lang" value="zh-CN" maxlength="32" required></label>

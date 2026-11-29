@@ -217,6 +217,44 @@ async function reloadVisibilityOutcome(path, mutationOptions) {
   }
 }
 
+function clearGrants() {
+  $('grant-list').replaceChildren();
+  $('grants').hidden = true;
+}
+
+function renderGrant(session, source, grant) {
+  const list = $('grant-list');
+  const row = document.createElement('li');
+  row.dataset.source = source;
+  const title = document.createElement('strong');
+  title.textContent = labels[source] + '推流';
+  const scope = document.createElement('p');
+  scope.textContent = `频道 ${session.channel} · 会话 ${session.id} · 第 ${grant.generation} 代`;
+  const expiry = document.createElement('p');
+  const time = document.createElement('time');
+  time.dateTime = grant.expires;
+  time.textContent = new Date(grant.expires).toLocaleString('zh-CN');
+  expiry.append('有效至 ', time);
+  const value = document.createElement('code');
+  value.id = 'grant-value-' + source;
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'secondary';
+  toggle.setAttribute('aria-controls', value.id);
+  const setVisibility = (shown) => {
+    value.textContent = shown ? grant.secret : '••••••••';
+    toggle.textContent = (shown ? '隐藏' : '显示') + labels[source] + '凭据';
+    toggle.setAttribute('aria-expanded', String(shown));
+  };
+  setVisibility(false);
+  toggle.addEventListener('click', () => setVisibility(toggle.getAttribute('aria-expanded') === 'false'));
+  row.append(title, scope, expiry, value, toggle);
+  const previous = Array.from(list.children).find((item) => item.dataset.source === source);
+  if (previous) previous.replaceWith(row);
+  else list.append(row);
+  $('grants').hidden = false;
+}
+
 async function select(channel, recording) {
   state.selection++;
   state.channel = channel;
@@ -227,8 +265,8 @@ async function select(channel, recording) {
   state.editCursor = '';
   resetPlayer();
   for (const id of ['events', 'quality-summary', 'edits']) $(id).replaceChildren();
-  for (const id of ['events-more', 'edits-more', 'grants']) $(id).hidden = true;
-  $('grants').textContent = '';
+  for (const id of ['events-more', 'edits-more']) $(id).hidden = true;
+  clearGrants();
   renderSelection();
   await refreshSelection(true);
 }
@@ -285,6 +323,7 @@ async function refreshSelection(collectDetails = false) {
   if (recording && recording.state !== 'published' && state.playback) resetPlayer();
   state.playbackBlocked = 0;
   state.session = value;
+  if (value.state === 'ending' || value.state === 'archived') clearGrants();
   renderSelection();
   if (role('owner', 'director', 'editor', 'operator')) {
     await Promise.all([recentEvents(session, generation), quality(session, generation)]);
@@ -299,10 +338,10 @@ function blockPlayback(status) {
   state.playbackBlocked = status;
   state.session = null;
   resetPlayer();
-  for (const id of ['events', 'quality-summary', 'edits', 'grants']) $(id).replaceChildren();
+  for (const id of ['events', 'quality-summary', 'edits']) $(id).replaceChildren();
   $('events-more').hidden = true;
   $('edits-more').hidden = true;
-  $('grants').hidden = true;
+  clearGrants();
   renderSelection();
 }
 
@@ -551,13 +590,16 @@ runOn($('channel-form'), 'submit', async (event) => {
 runOn($('open-form'), 'submit', async () => {
   const form = new FormData($('open-form'));
   const selected = state.channel;
+  const selection = state.selection;
   const response = await mutation('/api/channels/' + encodeURIComponent(selected.key) + '/sessions', {
     preset: form.get('preset'), segment_ms: Number(form.get('segment')) * 1000, primary_source_zero_ms: Number(form.get('primary')),
     backup_source_zero_ms: Number(form.get('backup')), push_ttl_seconds: Number(form.get('ttl')) * 60,
   });
+  if (selection !== state.selection) return;
   await select({...selected, session_id: response.session.id}, null);
-  $('grants').textContent = JSON.stringify(response.inputs, null, 2);
-  $('grants').hidden = false;
+  if (state.selection !== selection + 1 || state.session?.id !== response.session.id ||
+      ['ending', 'archived'].includes(state.session.state)) return;
+  for (const [source, grant] of Object.entries(response.inputs)) renderGrant(state.session, source, grant);
   note('已打开会话 ' + response.session.id + '。请私下交付两路推流凭据。');
 });
 
@@ -570,9 +612,11 @@ async function prefer(source) {
 runOn($('prefer-primary'), 'click', () => prefer('primary'));
 runOn($('prefer-backup'), 'click', () => prefer('backup'));
 runOn($('end-stream'), 'click', async () => {
+  const selection = state.selection;
   await api('/api/sessions/' + state.session.id + '/end', json('POST', {}));
-  $('grants').textContent = '';
-  $('grants').hidden = true;
+  if (selection !== state.selection) return;
+  state.selection++;
+  clearGrants();
   await refreshSelection();
   note('已开始归档，稍后在回放目录刷新查看。');
 });
@@ -580,10 +624,12 @@ runOn($('end-stream'), 'click', async () => {
 runOn($('rotation-form'), 'submit', async () => {
   const form = new FormData($('rotation-form'));
   const source = form.get('source');
-  const response = await mutation('/api/sessions/' + state.session.id + '/inputs/' + source + '/rotate',
+  const session = state.session;
+  const selection = state.selection;
+  const response = await mutation('/api/sessions/' + session.id + '/inputs/' + source + '/rotate',
     {generation: Number(form.get('generation')), source_zero_ms: Number(form.get('clock')), push_ttl_seconds: 7200});
-  $('grants').textContent = JSON.stringify(response, null, 2);
-  $('grants').hidden = false;
+  if (selection !== state.selection || !state.session || ['ending', 'archived'].includes(state.session.state)) return;
+  renderGrant(session, source, response);
   $('rotation-form').elements.generation.value = response.generation;
   note(labels[source] + '凭据已轮换。');
 });
