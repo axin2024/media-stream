@@ -102,6 +102,8 @@ function resetPlayer() {
   player.load();
   $('quality-level').replaceChildren(new Option('自动', '-1'));
   $('quality-level').disabled = true;
+  $('decoded-quality').textContent = '';
+  $('decoded-quality').hidden = true;
   $('player-stats').textContent = '';
 }
 
@@ -723,6 +725,16 @@ runOn($('watch'), 'click', async () => {
 $('quality-level').addEventListener('change', () => {
   if (state.hls) state.hls.currentLevel = Number($('quality-level').value);
 });
+
+function showDecodedQuality() {
+  if (!state.playback || !player.videoHeight) return;
+  const size = '当前清晰度 ' + player.videoHeight + 'p';
+  if ($('decoded-quality').textContent !== size) $('decoded-quality').textContent = size;
+  $('decoded-quality').hidden = false;
+}
+
+player.addEventListener('loadedmetadata', showDecodedQuality);
+player.addEventListener('resize', showDecodedQuality);
 
 function recordSignal(playback, kind, duration) {
   const body = {device: state.device, event_key: unique(), kind, duration_ms: Math.round(duration),

@@ -40,10 +40,17 @@ async function main() {
     await page.waitForFunction(() => !document.querySelector('#watch').disabled, null, { timeout: 45_000 });
     await page.locator('#watch').click();
     await page.waitForFunction(() => !document.querySelector('#quality-level').disabled, null, { timeout: 45_000 });
+    await page.waitForFunction(() => {
+      const player = document.querySelector('#player');
+      return document.querySelector('#quality-level').value === '-1' && player.currentTime > 0 &&
+        document.querySelector('#decoded-quality').textContent === '当前清晰度 ' + player.videoHeight + 'p';
+    }, null, { timeout: 30_000 });
+    const automaticQuality = await page.locator('#decoded-quality').textContent();
     const rendered = async (height) => {
       await page.waitForFunction((size) => {
         const element = document.querySelector('#player');
-        return element.videoHeight === size && !element.paused && element.readyState >= 2 && element.currentTime > 0;
+        return element.videoHeight === size && !element.paused && element.readyState >= 2 && element.currentTime > 0 &&
+          document.querySelector('#decoded-quality').textContent === '当前清晰度 ' + size + 'p';
       }, height, { timeout: 30_000 });
       return page.evaluate(() => {
         const element = document.querySelector('#player');
@@ -77,7 +84,7 @@ async function main() {
     await page.screenshot({ path: output + '.vod.png' });
     if (errors.length) throw new Error(errors.join('\n'));
     fs.writeFileSync(output, JSON.stringify({
-      runtime: browser.version(), high: verifiedHigh, low: verifiedLow, takeover, live_signals: liveSignals,
+      runtime: browser.version(), automatic_quality: automaticQuality, high: verifiedHigh, low: verifiedLow, takeover, live_signals: liveSignals,
       vod_seeks: seeks, successful_segments: requests.filter((item) => item.status === 200 || item.status === 206),
       failed_segments: requests.filter((item) => item.status >= 400),
     }, null, 2) + '\n');

@@ -38,11 +38,21 @@ async function run() {
       await video.evaluate(node => { node.muted = true; });
       await control.press('Enter');
       await page.waitForFunction(() => document.querySelector('#player').currentTime > 0);
-      pages.push({width, page, stage, control, status, video, errors});
+      const quality = stage.locator('#quality-level');
+      const decoded = stage.locator('#decoded-quality');
+      assert.equal(await quality.inputValue(), '-1');
+      await page.waitForFunction(() => {
+        const video = document.querySelector('#player');
+        const quality = document.querySelector('#decoded-quality');
+        return !quality.hidden && video.videoHeight > 0 && quality.textContent === '当前清晰度 ' + video.videoHeight + 'p';
+      });
+      const initialQuality = await decoded.textContent();
+      if (evidence) await stage.screenshot({path: join(evidence, `decoded-quality-${width}.png`)});
+      pages.push({width, page, stage, control, status, video, errors, initialQuality});
     }
     console.log('viewing');
     const results = [];
-    for (const {width, page, stage, control, status, video, errors} of pages) {
+    for (const {width, page, stage, control, status, video, errors, initialQuality} of pages) {
       await page.bringToFront();
       await page.waitForFunction(() => document.querySelector('#player-availability').textContent === '播放授权已失效，请重新连接。');
       assert.equal(await status.isVisible(), true);
@@ -51,10 +61,12 @@ async function run() {
       assert.equal(await video.getAttribute('src'), null);
       assert.equal(await stage.locator('#selection-title').textContent(), 'Acceptance studio');
       assert.equal(await stage.locator('#state').textContent(), '授权失效');
+      assert.equal(await stage.locator('#decoded-quality').isVisible(), false);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       assert.deepEqual(errors, []);
       if (evidence) await stage.screenshot({path: join(evidence, `expired-playback-${width}.png`)});
-      results.push({width, empty_channel: 'Reserved studio', expired_channel: 'Acceptance studio', player_reset: true});
+      results.push({width, empty_channel: 'Reserved studio', expired_channel: 'Acceptance studio', player_reset: true,
+        automatic_quality: initialQuality});
     }
     if (process.env.MEDIA_PLAYBACK_WORKBENCH_VIEWER) {
       const {checkWorkbench} = require(join(process.env.V3_QA_DIR, 'workbench-qa.cjs'));
