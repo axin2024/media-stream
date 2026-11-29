@@ -81,7 +81,11 @@ func TestMySQLFFmpegHTTPPlaybackAndClip(t *testing.T) {
 	storage, err := media.OpenFiles(t.TempDir())
 	must(t, err)
 	defer storage.Close()
-	ffmpeg := media.FFmpeg{Path: executable, Threads: 1}
+	probe := "ffprobe"
+	if strings.EqualFold(filepath.Ext(executable), ".exe") {
+		probe += ".exe"
+	}
+	ffmpeg := media.FFmpeg{Path: executable, ProbePath: filepath.Join(filepath.Dir(executable), probe), Threads: 1}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	server := &Server{DB: db, Files: storage, FFmpeg: ffmpeg, Log: logger, IngestSlots: make(chan struct{}, 2)}
 	client := testClient{t, server.Handler()}
@@ -134,6 +138,22 @@ func TestMySQLFFmpegHTTPPlaybackAndClip(t *testing.T) {
 		map[string]string{"X-Source-Time-Ms": "0", "X-Source-Duration-Ms": "1000"}, 400)
 	push(primary, 0, 0)
 	push(backup, 0, 15_000)
+	inputState := func(token string) catalog.Session {
+		return parsed[catalog.Session](t, client.request("GET", base, token, nil, nil, 200))
+	}
+	checkInput := func(input catalog.LiveInput, source string, generation uint64, videoMS int64, lost bool) {
+		t.Helper()
+		if input.Source != source || input.Generation != generation || input.ReceivedAt == nil ||
+			input.LastVideoMS == nil || *input.LastVideoMS != videoMS || (input.LostAt != nil) != lost {
+			t.Fatalf("unexpected %s monitor %+v, expected last frame %d ms", source, input, videoMS)
+		}
+	}
+	initialInputs := inputState(owner).Inputs
+	if len(initialInputs) != 2 || len(inputState(viewer).Inputs) != 0 {
+		t.Fatal("expected separate primary and backup frames for the owner only")
+	}
+	checkInput(initialInputs[0], "primary", 1, 960, false)
+	checkInput(initialInputs[1], "backup", 1, 15_960, false)
 	must(t, db.Schedule(ctx, id))
 	operator := provision("studio", "operator")
 	const monitor = "lease-monitor"
@@ -203,6 +223,23 @@ func TestMySQLFFmpegHTTPPlaybackAndClip(t *testing.T) {
 	if !strings.Contains(continued, "#EXT-X-DISCONTINUITY\n") || !strings.Contains(continued, "parts/360p/1.ts") {
 		t.Fatalf("manifest missing source boundary: %s", continued)
 	}
+	switched := inputState(owner)
+	if switched.ActiveSource != "backup" || len(switched.Inputs) != 2 {
+		t.Fatalf("input monitor did not follow the switch: %+v", switched)
+	}
+	checkInput(switched.Inputs[0], "primary", 1, 960, true)
+	checkInput(switched.Inputs[1], "backup", 1, 16_960, false)
+	if script := os.Getenv("MEDIA_STREAM_TEST_INPUT_MONITOR_BROWSER"); script != "" {
+		verifyStudioBrowser(t, client, script, "MEDIA_INPUT_MONITOR_OWNER="+owner, "MEDIA_INPUT_MONITOR_VIEWER="+viewer)
+	}
+	client.request("POST", base+"/inputs/primary/rotate", owner, jsonInput(t, catalog.Rotation{Generation: 1, ExpiresIn: 900}),
+		map[string]string{"Idempotency-Key": "rotate-input-monitor"}, 200)
+	rotated := inputState(owner).Inputs
+	if len(rotated) != 2 || rotated[0].Generation != 2 || rotated[0].LastVideoMS != nil || rotated[0].ReceivedAt != nil || rotated[0].LostAt != nil {
+		t.Fatalf("new primary generation retained the old input measurements: %+v", rotated)
+	}
+	checkInput(rotated[1], "backup", 1, 16_960, false)
+	t.Log("live input monitor: primary 960 ms, backup 15960→16960 ms, switch and primary rotation verified")
 	push(backup, 2, 17_000)
 	must(t, db.Schedule(ctx, id))
 	worker.ExcludedTracks = map[string]bool{"720p": true}

@@ -44,7 +44,7 @@ func (s *Server) openSession(w http.ResponseWriter, r *http.Request, id catalog.
 }
 
 func (s *Server) session(w http.ResponseWriter, r *http.Request, id catalog.Identity) {
-	value, err := s.DB.Session(r.Context(), id, r.PathValue("id"))
+	value, err := s.DB.SessionStatus(r.Context(), id, r.PathValue("id"))
 	respond(s, w, r, 200, value, err)
 }
 
@@ -107,15 +107,16 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request, id catalog.Ident
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
 	err = s.FFmpeg.Probe(ctx, path)
-	cancel()
 	if err != nil {
 		s.removeUnused(blob)
 		s.Log.Info("source fragment rejected", "session", session, "error", err)
 		s.fail(w, r, catalog.ErrInvalid)
 		return
 	}
-	value, err := s.DB.Ingest(r.Context(), id, session, int64(offset), int(duration), blob)
+	lastVideoOffset := s.FFmpeg.LastVideoOffset(ctx, path, int64(duration)+250)
+	value, err := s.DB.Ingest(r.Context(), id, session, int64(offset), int(duration), blob, lastVideoOffset)
 	if value.Replay || safeToDiscard(err) {
 		s.removeUnused(blob)
 	}

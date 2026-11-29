@@ -3,6 +3,7 @@ package media
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -40,6 +41,44 @@ func (f FFmpeg) Probe(ctx context.Context, path string) error {
 		}
 	}
 	return errors.New("no decodable video frames in source fragment")
+}
+
+// LastVideoOffset measures the decoded video from the first to the last presentation timestamp.
+func (f FFmpeg) LastVideoOffset(ctx context.Context, path string, limitMS int64) *int64 {
+	binary := f.ProbePath
+	if binary == "" {
+		binary = "ffprobe"
+	}
+	cmd := exec.CommandContext(ctx, binary, "-v", "error", "-threads", strconv.Itoa(f.Threads),
+		"-protocol_whitelist", "file,pipe", "-f", "mpegts", "-i", path, "-select_streams", "v:0",
+		"-show_entries", "stream=time_base:frame=best_effort_timestamp", "-of", "json")
+	hideConsole(cmd)
+	out, diagnostic := &tail{max: 1 << 20}, &tail{max: 4096}
+	cmd.Stdout, cmd.Stderr = out, diagnostic
+	if err := cmd.Run(); err != nil || diagnostic.Len() != 0 {
+		return nil
+	}
+	var data struct {
+		Streams []struct {
+			TimeBase string `json:"time_base"`
+		} `json:"streams"`
+		Frames []struct {
+			PTS *int64 `json:"best_effort_timestamp"`
+		} `json:"frames"`
+	}
+	if json.Unmarshal(out.Bytes(), &data) != nil || len(data.Streams) != 1 || data.Streams[0].TimeBase != "1/90000" || len(data.Frames) == 0 {
+		return nil
+	}
+	first := data.Frames[0].PTS
+	last := data.Frames[len(data.Frames)-1].PTS
+	if first == nil || last == nil || *last < *first {
+		return nil
+	}
+	offset := (*last - *first) / 90
+	if offset < 0 || offset > limitMS {
+		return nil
+	}
+	return &offset
 }
 
 func (f FFmpeg) Transcode(ctx context.Context, input string, job catalog.Job, profile catalog.Profile, output string) error {

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -30,7 +31,47 @@ type Fragment struct {
 	Replay     bool  `json:"replay"`
 }
 
-func (s *Store) Ingest(ctx context.Context, caller Identity, id string, sourceMS int64, durationMS int, blob Blob) (Fragment, error) {
+type LiveInput struct {
+	Source      string     `json:"source"`
+	Generation  uint64     `json:"generation"`
+	ReceivedAt  *time.Time `json:"last_received_at,omitempty"`
+	LostAt      *time.Time `json:"reported_lost_at,omitempty"`
+	LastVideoMS *int64     `json:"last_video_source_ms,omitempty"`
+}
+
+func (s *Store) SessionStatus(ctx context.Context, caller Identity, id string) (Session, error) {
+	if caller.Role != "owner" && caller.Role != "director" && caller.Role != "operator" {
+		return s.Session(ctx, caller, id)
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return Session{}, err
+	}
+	defer tx.Rollback()
+	stream, err := authorizedSession(ctx, tx, caller, id)
+	if err != nil {
+		return Session{}, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT source,generation,last_received_at,reported_lost_at,last_video_source_ms
+		FROM source_inputs WHERE session_id=? ORDER BY source`, id)
+	if err != nil {
+		return Session{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var input LiveInput
+		if err := rows.Scan(&input.Source, &input.Generation, &input.ReceivedAt, &input.LostAt, &input.LastVideoMS); err != nil {
+			return Session{}, err
+		}
+		stream.Inputs = append(stream.Inputs, input)
+	}
+	if err := rows.Err(); err != nil {
+		return Session{}, err
+	}
+	return stream, tx.Commit()
+}
+
+func (s *Store) Ingest(ctx context.Context, caller Identity, id string, sourceMS int64, durationMS int, blob Blob, lastVideoOffset *int64) (Fragment, error) {
 	if caller.Role != "push" || caller.Session != id || !validSource(caller.Source) {
 		return Fragment{}, ErrDenied
 	}
@@ -97,8 +138,14 @@ func (s *Store) Ingest(ctx context.Context, caller Identity, id string, sourceMS
 			VALUES(?,?,?,?,?,?,?)`, id, caller.Source, inputGeneration, sourceMS, offset, durationMS, blob.Key); err != nil {
 			return Fragment{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE source_inputs SET last_received_at=UTC_TIMESTAMP(6),reported_lost_at=NULL
-			WHERE session_id=? AND source=?`, id, caller.Source); err != nil {
+		var lastVideo *int64
+		if lastVideoOffset != nil && *lastVideoOffset >= 0 && *lastVideoOffset <= math.MaxInt64-sourceMS {
+			stamp := sourceMS + *lastVideoOffset
+			lastVideo = &stamp
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE source_inputs SET last_received_at=UTC_TIMESTAMP(6),reported_lost_at=NULL,
+			last_video_source_ms=COALESCE(GREATEST(last_video_source_ms,?), last_video_source_ms, ?)
+			WHERE session_id=? AND source=?`, lastVideo, lastVideo, id, caller.Source); err != nil {
 			return Fragment{}, err
 		}
 		return result, addUsage(ctx, tx, id, blob.Bytes, 0, 0, 0)
@@ -205,7 +252,7 @@ func (s *Store) RotateInput(ctx context.Context, caller Identity, id, source, id
 			return Grant{}, err
 		}
 		generation++
-		if _, err := tx.ExecContext(ctx, `UPDATE source_inputs SET generation=?,clock_origin_ms=?,last_received_at=NULL,reported_lost_at=NULL
+		if _, err := tx.ExecContext(ctx, `UPDATE source_inputs SET generation=?,clock_origin_ms=?,last_received_at=NULL,reported_lost_at=NULL,last_video_source_ms=NULL
 			WHERE session_id=? AND source=?`, generation, input.OriginMS, id, source); err != nil {
 			return Grant{}, err
 		}

@@ -317,6 +317,7 @@ function renderSelection() {
     $('sequence').textContent = stream.next_sequence;
     $('media-duration').textContent = seconds(stream.media_duration_ms);
   }
+  renderLiveInputs(channel ? stream : null);
   $('open-form').hidden = !!state.playbackBlocked || !(channel && role('owner') && channel.owner === state.me.name && (!stream || stream.state === 'archived'));
   $('live-actions').hidden = !(channel && stream && role('owner', 'director') && !['ending', 'archived'].includes(stream.state));
   $('recording-actions').hidden = !!state.playbackBlocked || !(recording?.state === 'published' && role('owner', 'editor'));
@@ -329,6 +330,26 @@ function renderSelection() {
     updateClipTimeline();
   }
   $('operation-empty').hidden = !($('open-form').hidden && $('live-actions').hidden && $('recording-actions').hidden);
+}
+
+function renderLiveInputs(stream) {
+  const inputs = stream?.inputs || [];
+  $('live-input-monitor').hidden = inputs.length === 0;
+  $('live-input-list').replaceChildren(...inputs.map(input => {
+    const row = document.createElement('li');
+    row.dataset.source = input.source;
+    const active = input.source === stream.active_source && !['ending', 'archived'].includes(stream.state);
+    row.dataset.active = String(active);
+    const title = document.createElement('strong');
+    title.textContent = `${labels[input.source]} · 代际 ${input.generation}`;
+    const signal = document.createElement('p');
+    const received = input.reported_lost_at ? '已报告失联' : input.last_received_at ? '已收到分片' : '等待信号';
+    signal.textContent = active ? '当前节目输入 · ' + received : received;
+    const clock = document.createElement('p');
+    clock.textContent = input.last_video_source_ms != null ? `末帧源时钟 ${input.last_video_source_ms} ms` : '末帧源时钟未记录';
+    row.append(title, signal, clock);
+    return row;
+  }));
 }
 
 async function refreshSelection(collectDetails = false) {

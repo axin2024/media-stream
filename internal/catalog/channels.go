@@ -58,23 +58,24 @@ func (s *Store) Channels(ctx context.Context, caller Identity, after string) ([]
 }
 
 type Session struct {
-	ID              string     `json:"id"`
-	Tenant          string     `json:"tenant"`
-	Channel         string     `json:"channel"`
-	State           string     `json:"state"`
-	ActiveSource    string     `json:"active_source,omitempty"`
-	SourceEpoch     uint64     `json:"source_epoch"`
-	SourceFloorMS   int64      `json:"-"`
-	NextOffsetMS    int64      `json:"source_watermark_ms"`
-	SourceEndMS     int64      `json:"source_covered_until_ms"`
-	MediaDurationMS int64      `json:"media_duration_ms"`
-	NextSeq         uint64     `json:"next_sequence"`
-	Revision        uint64     `json:"revision"`
-	SegmentMS       int        `json:"segment_ms"`
-	Preset          string     `json:"preset"`
-	PreferredSource string     `json:"preferred_source,omitempty"`
-	StartedAt       time.Time  `json:"started_at"`
-	EndedAt         *time.Time `json:"ended_at,omitempty"`
+	ID              string      `json:"id"`
+	Tenant          string      `json:"tenant"`
+	Channel         string      `json:"channel"`
+	State           string      `json:"state"`
+	ActiveSource    string      `json:"active_source,omitempty"`
+	SourceEpoch     uint64      `json:"source_epoch"`
+	SourceFloorMS   int64       `json:"-"`
+	NextOffsetMS    int64       `json:"source_watermark_ms"`
+	SourceEndMS     int64       `json:"source_covered_until_ms"`
+	MediaDurationMS int64       `json:"media_duration_ms"`
+	NextSeq         uint64      `json:"next_sequence"`
+	Revision        uint64      `json:"revision"`
+	SegmentMS       int         `json:"segment_ms"`
+	Preset          string      `json:"preset"`
+	PreferredSource string      `json:"preferred_source,omitempty"`
+	StartedAt       time.Time   `json:"started_at"`
+	EndedAt         *time.Time  `json:"ended_at,omitempty"`
+	Inputs          []LiveInput `json:"inputs,omitempty"`
 }
 
 const sessionSelect = `SELECT id,tenant,channel,state,active_source,source_epoch,source_floor_ms,next_offset_ms,source_end_ms,
@@ -93,7 +94,11 @@ func readSession(ctx context.Context, db queryer, id string, lock bool) (Session
 }
 
 func (s *Store) Session(ctx context.Context, caller Identity, id string) (Session, error) {
-	stream, err := readSession(ctx, s.db, id, false)
+	return authorizedSession(ctx, s.db, caller, id)
+}
+
+func authorizedSession(ctx context.Context, db queryer, caller Identity, id string) (Session, error) {
+	stream, err := readSession(ctx, db, id, false)
 	if err == nil && !caller.Allows(stream.Tenant, stream.Channel, id, "owner", "editor", "director", "viewer", "operator") {
 		return Session{}, ErrMissing
 	}

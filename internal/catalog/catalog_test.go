@@ -92,7 +92,7 @@ func TestMySQLPublicationFailoverAndRecovery(t *testing.T) {
 	if !errors.Is(err, ErrConflict) {
 		t.Fatalf("changed idempotent request returned %v", err)
 	}
-	_, err = db.Ingest(ctx, viewer, stream, 10_000, 1_000, fakeBlob("video"))
+	_, err = db.Ingest(ctx, viewer, stream, 10_000, 1_000, fakeBlob("video"), nil)
 	if !errors.Is(err, ErrDenied) {
 		t.Fatalf("viewer push returned %v", err)
 	}
@@ -101,18 +101,18 @@ func TestMySQLPublicationFailoverAndRecovery(t *testing.T) {
 	backup, err := db.Identify(ctx, live.Inputs["backup"].Secret)
 	ok(t, err)
 	raw := fakeBlob("primary at zero")
-	_, err = db.Ingest(ctx, primary, stream, 10_000, 1_000, raw)
+	_, err = db.Ingest(ctx, primary, stream, 10_000, 1_000, raw, nil)
 	ok(t, err)
-	duplicate, err := db.Ingest(ctx, primary, stream, 10_000, 1_000, fakeBlob("primary at zero"))
+	duplicate, err := db.Ingest(ctx, primary, stream, 10_000, 1_000, fakeBlob("primary at zero"), nil)
 	ok(t, err)
 	if !duplicate.Replay {
 		t.Fatal("replayed source not recognized")
 	}
-	_, err = db.Ingest(ctx, primary, stream, 10_000, 1_000, fakeBlob("different"))
+	_, err = db.Ingest(ctx, primary, stream, 10_000, 1_000, fakeBlob("different"), nil)
 	if !errors.Is(err, ErrConflict) {
 		t.Fatalf("same offset different data returned %v", err)
 	}
-	_, err = db.Ingest(ctx, backup, stream, 20_000, 1_000, fakeBlob("backup at zero"))
+	_, err = db.Ingest(ctx, backup, stream, 20_000, 1_000, fakeBlob("backup at zero"), nil)
 	ok(t, err)
 	ok(t, db.RegisterNode(ctx, "node-1", 1, true))
 	ok(t, db.RegisterNode(ctx, "node-2", 1, true))
@@ -134,7 +134,7 @@ func TestMySQLPublicationFailoverAndRecovery(t *testing.T) {
 		t.Fatalf("stale publication returned %v", stale)
 	}
 	ok(t, db.Complete(ctx, *second, []Rendition{{"360p", fakeBlob("p0 low")}, {"720p", fakeBlob("p0 high")}}, ""))
-	_, err = db.Ingest(ctx, primary, stream, 11_000, 1_000, fakeBlob("another primary"))
+	_, err = db.Ingest(ctx, primary, stream, 11_000, 1_000, fakeBlob("another primary"), nil)
 	ok(t, err)
 	ok(t, db.Schedule(ctx, stream))
 	obsolete, err := db.Claim(ctx, "node-1")
@@ -143,7 +143,7 @@ func TestMySQLPublicationFailoverAndRecovery(t *testing.T) {
 		t.Fatalf("unexpected current activity: %+v", obsolete)
 	}
 	// The backup continues on its own source clock. There is a one-second source gap.
-	_, err = db.Ingest(ctx, backup, stream, 22_000, 1_000, fakeBlob("backup selected"))
+	_, err = db.Ingest(ctx, backup, stream, 22_000, 1_000, fakeBlob("backup selected"), nil)
 	ok(t, err)
 	ok(t, db.InputLost(ctx, primary, stream))
 	ok(t, db.Schedule(ctx, stream))
@@ -161,7 +161,7 @@ func TestMySQLPublicationFailoverAndRecovery(t *testing.T) {
 	if session.State != "degraded" || session.NextOffsetMS != 3_000 || session.MediaDurationMS != 2_000 {
 		t.Fatalf("unexpected timeline: %+v", session)
 	}
-	_, err = db.Ingest(ctx, primary, stream, 12_000, 1_000, fakeBlob("too late"))
+	_, err = db.Ingest(ctx, primary, stream, 12_000, 1_000, fakeBlob("too late"), nil)
 	if !errors.Is(err, ErrFenced) {
 		t.Fatalf("late packet returned %v", err)
 	}
@@ -279,7 +279,7 @@ func TestMySQLUpgradePreservesSessionAndCredential(t *testing.T) {
 	}
 	identity, err := db.Identify(ctx, opened.Inputs["primary"].Secret)
 	ok(t, err)
-	_, err = db.Ingest(ctx, identity, session.ID, 10_000, 1_000, fakeBlob("first after upgrade"))
+	_, err = db.Ingest(ctx, identity, session.ID, 10_000, 1_000, fakeBlob("first after upgrade"), nil)
 	ok(t, err)
 	ok(t, db.Schedule(ctx, session.ID))
 }

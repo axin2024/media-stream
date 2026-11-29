@@ -12,7 +12,7 @@ API 使用 JSON，接入片段使用 MPEG-TS，字幕文件使用 WebVTT。所�
 | `GET /api/channels?after=` | 频道列表及稳定键游标 |
 | `POST /api/channels` | `key`、`title`、RFC3339 格式的 `available_from` 和 `available_until` |
 | `POST /api/channels/{channel}/sessions` | `Idempotency-Key`、`preset`、`segment_ms`、两路源时钟起点、`push_ttl_seconds`。返回会话及有效的原代凭据 |
-| `GET /api/sessions/{id}` | 输入代际、水位、时长、版本和状态 |
+| `GET /api/sessions/{id}` | 输入代际、水位、时长、版本和状态。频道所有者、导播与运维另可查看主备输入各自的代际、最近接收、报告失联以及该代际经解码核对的最后一帧源时钟 `last_video_source_ms`。无测量时省略该值。 |
 | `PUT /api/sessions/{id}/input` | MPEG-TS 流片段，`X-Source-Time-Ms`、`X-Source-Duration-Ms`。成功含 `offset_ms` 和 `replay` |
 | `POST /api/sessions/{id}/input-lost` | 推流器报告所属代际中断。未主动报告时也可由调度器按时限接管 |
 | `POST /api/sessions/{id}/inputs/{source}/rotate` | `Idempotency-Key`、旧 `generation`、新 `source_zero_ms`、凭据有效期 |

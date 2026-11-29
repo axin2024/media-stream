@@ -227,7 +227,7 @@ try {
         }
     }
     $schemaAfter = Get-SchemaVersion
-    if ($schemaAfter -ne 5 -or ($PreviousCLI -and $previousVersion -match 'v1\.1\.0' -and $schemaBefore -ne 4)) {
+    if ($schemaAfter -ne 7 -or ($PreviousCLI -and $previousVersion -match 'v1\.1\.0' -and $schemaBefore -ne 4)) {
         throw 'Unexpected migration path'
     }
     $batchPath = '/api/visibility-batches/rehearsal-preserved-selection'

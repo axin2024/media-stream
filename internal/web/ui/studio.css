@@ -38,6 +38,11 @@ video{display:block;width:100%;max-height:53vh;aspect-ratio:16/9;object-fit:cont
 .metrics>div+div{border-left:1px solid var(--rule)}
 .metrics span,#player-stats,#operation-empty{color:var(--muted);font-size:13px}
 .metrics strong{font-size:19px;overflow-wrap:anywhere}
+#live-input-monitor{margin-top:14px}
+#live-input-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:6px}
+#live-input-list li{min-width:0;padding:9px 10px;border:1px solid var(--rule);border-radius:8px;overflow-wrap:anywhere}
+#live-input-list li[data-active="true"]{border-color:#77b59d;background:#edf6f0}
+#live-input-list p{margin-top:3px;color:var(--muted);font-size:13px}
 .panels,.ops-grid{display:grid;grid-template-columns:1fr 1fr;gap:17px;margin-top:17px}
 .operations{margin-top:17px}
 button,select,input{font:inherit;color:inherit;min-height:38px;border-radius:7px;border:1px solid var(--rule);padding:6px 10px;max-width:100%}
