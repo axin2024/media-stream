@@ -105,7 +105,20 @@ func TestMySQLProductionRehearsal(t *testing.T) {
 	if !bytes.HasPrefix(graphic, []byte("\x89PNG\r\n\x1a\n")) {
 		t.Fatal("A8 overlay preview returned no PNG")
 	}
-	approved := fixtureJSON[catalog.Overlay](f, "POST", f.base+"/overlays", editor, overlay, "", 201)
+	var approved catalog.Overlay
+	if script := os.Getenv("MEDIA_STREAM_TEST_GRAPHICS_BROWSER"); script != "" {
+		command := exec.CommandContext(t.Context(), "node", script)
+		command.Env = append(os.Environ(), "STUDIO_TEST_URL="+f.server.URL, "STUDIO_TEST_TOKEN="+editor,
+			"STUDIO_TEST_PRODUCTION="+f.production.ID)
+		output, err := command.CombinedOutput()
+		if err != nil {
+			t.Fatalf("graphics browser: %v\n%s", err, output)
+		}
+		t.Log(strings.TrimSpace(string(output)))
+		approved = fixtureDecode[catalog.Overlay](t, output)
+	} else {
+		approved = fixtureJSON[catalog.Overlay](f, "POST", f.base+"/overlays", editor, overlay, "", 201)
+	}
 	if approved.On != 125 || approved.Off != 250 {
 		t.Fatalf("A7 bad overlay duration %+v", approved)
 	}

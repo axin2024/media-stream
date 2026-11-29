@@ -48,7 +48,7 @@ func TestProductionEncodingAndOverlayFrames(t *testing.T) {
 	}
 	red, blue := makeInput("red", 440), makeInput("blue", 880)
 	preview := catalog.OverlayRequest{Template: "lower_third", Content: "Studio guest", Size: 32, Length: 125}
-	_, digest, err := graphics.Preview(preview)
+	_, digest, err := graphics.Preview(preview, false)
 	encodingCheck(t, err)
 	overlay := catalog.Overlay{Template: preview.Template, Content: preview.Content, Size: preview.Size,
 		Font: hex.EncodeToString(digest[:]), On: 2, Off: 127}

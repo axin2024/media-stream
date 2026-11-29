@@ -283,9 +283,13 @@
               <label>文字 <input name="text" maxlength="320"></label><label>字号 <input name="font_size" type="number" min="18" max="72" value="32" required></label>
               <label>上屏时码（留空则下一片段） <input name="on_frame" placeholder="00:00:00:00"></label>
               <label>持续帧数 <input name="duration_frames" type="number" min="1" max="15000" value="125" required></label>
+              <p id="production-graphic-target" class="graphic-target">目标图层 · 字幕条</p>
               <button name="action" value="preview" class="secondary">预览图层</button><button name="action" value="publish">安排上屏</button>
             </form>
-            <img id="production-graphic-preview" alt="包装预览" hidden>
+            <figure id="production-graphic-result" hidden>
+              <img id="production-graphic-preview" alt="所选图层的字形和安全区预览">
+              <figcaption>虚线标出目标图层的安全区。</figcaption>
+            </figure>
             <div class="buttons"><button id="production-graphic-clear" type="button" class="danger">清屏</button></div>
             <ul id="production-graphic-list"></ul>
           </section>

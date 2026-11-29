@@ -19,6 +19,12 @@ import (
 
 const CompositionWidth, CompositionHeight = 1280, 720
 
+var overlaySafeAreas = map[string]image.Rectangle{
+	"lower_third": image.Rect(48, CompositionHeight-124, 48+750, CompositionHeight-124+88),
+	"logo":        image.Rect(CompositionWidth-48-320, 44, CompositionWidth-48, 44+88),
+	"timer":       image.Rect(48, 44, 48+400, 44+88),
+}
+
 type Graphics struct {
 	FontPath string
 }
@@ -50,7 +56,7 @@ func (g Graphics) loadFont() (graphicFont, error) {
 	return graphicFont{parsed, sha256.Sum256(byt)}, nil
 }
 
-func (g Graphics) Preview(in catalog.OverlayRequest) (image.Image, [32]byte, error) {
+func (g Graphics) Preview(in catalog.OverlayRequest, guides bool) (image.Image, [32]byte, error) {
 	if err := in.Validate(); err != nil {
 		return nil, [32]byte{}, err
 	}
@@ -63,27 +69,42 @@ func (g Graphics) Preview(in catalog.OverlayRequest) (image.Image, [32]byte, err
 	if err := loaded.paint(canvas, in.Template, in.Content, in.Size, catalog.ProductionMaxFrames-1); err != nil {
 		return nil, [32]byte{}, err
 	}
+	if guides {
+		drawOverlayGuide(canvas, overlaySafeAreas[in.Template])
+	}
 	return canvas, loaded.digest, nil
 }
 
+func drawOverlayGuide(canvas *image.RGBA, area image.Rectangle) {
+	ink := image.NewUniform(color.RGBA{148, 218, 220, 255})
+	for x := area.Min.X; x < area.Max.X; x += 16 {
+		end := min(x+8, area.Max.X)
+		draw.Draw(canvas, image.Rect(x, area.Min.Y, end, area.Min.Y+2), ink, image.Point{}, draw.Src)
+		draw.Draw(canvas, image.Rect(x, area.Max.Y-2, end, area.Max.Y), ink, image.Point{}, draw.Src)
+	}
+	for y := area.Min.Y; y < area.Max.Y; y += 16 {
+		end := min(y+8, area.Max.Y)
+		draw.Draw(canvas, image.Rect(area.Min.X, y, area.Min.X+2, end), ink, image.Point{}, draw.Src)
+		draw.Draw(canvas, image.Rect(area.Max.X-2, y, area.Max.X, end), ink, image.Point{}, draw.Src)
+	}
+}
+
 func (f graphicFont) paint(canvas *image.RGBA, template, text string, size int, frame int64) error {
+	area, ok := overlaySafeAreas[template]
+	if !ok {
+		return &catalog.ProductionInputError{Field: "template", Cause: "unknown overlay template"}
+	}
 	fill := color.RGBA{19, 29, 43, 250}
-	var x, y, maxWidth int
+	x, y := area.Min.X, area.Min.Y
 	switch template {
-	case "lower_third":
-		x, y, maxWidth = 48, 720-124, 750
 	case "logo":
-		y, maxWidth = 44, 320
 		fill = color.RGBA{23, 78, 106, 255}
 	case "timer":
-		x, y, maxWidth = 48, 44, 400
 		seconds := frame / catalog.ProductionFPS
 		if text != "" {
 			text += "  "
 		}
 		text += fmt.Sprintf("%02d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60)
-	default:
-		return &catalog.ProductionInputError{Field: "template", Cause: "unknown overlay template"}
 	}
 	var glyphBuffer sfnt.Buffer
 	for _, r := range text {
@@ -101,11 +122,11 @@ func (f graphicFont) paint(canvas *image.RGBA, template, text string, size int, 
 	minX := min(0, ink.Min.X.Floor())
 	width := max(advance.Ceil(), ink.Max.X.Ceil()) - minX + 32
 	height := max(face.Metrics().Height.Ceil(), ink.Max.Y.Ceil()-ink.Min.Y.Floor()) + 16
-	if width > maxWidth || height > 88 {
+	if width > area.Dx() || height > area.Dy() {
 		return &catalog.ProductionInputError{Field: "text", Cause: "rendered text exceeds the template safe area"}
 	}
 	if template == "logo" {
-		x = CompositionWidth - 48 - width
+		x = area.Max.X - width
 	}
 	panel := image.Rect(x, y, x+width, y+height)
 	draw.Draw(canvas, panel, image.NewUniform(fill), image.Point{}, draw.Over)

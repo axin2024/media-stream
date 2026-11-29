@@ -279,7 +279,7 @@ func (s *Server) previewProductionOverlay(w http.ResponseWriter, r *http.Request
 		s.fail(w, r, err)
 		return
 	}
-	graphic, _, err := s.Graphics.Preview(in)
+	graphic, _, err := s.Graphics.Preview(in, r.URL.Query().Get("guides") == "1")
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -298,7 +298,7 @@ func (s *Server) addProductionOverlay(w http.ResponseWriter, r *http.Request, ac
 		s.fail(w, r, err)
 		return
 	}
-	_, font, err := s.Graphics.Preview(in)
+	_, font, err := s.Graphics.Preview(in, false)
 	if err != nil {
 		s.fail(w, r, err)
 		return

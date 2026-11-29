@@ -124,12 +124,10 @@ function productionReset() {
   productionReleaseMonitors();
   productionStopPlayer('production-video');
   productionStopPlayer('production-archive-video');
-  if (productionView.graphic) URL.revokeObjectURL(productionView.graphic);
+  productionClearGraphicPreview();
   Object.assign(productionView, {id: '', snapshot: null, slots: [], rundown: null, forecast: null, draft: [], draftChanged: false,
     cursor: '', monitorBank: 0, pending: null, take: null, lease: null, asRun: null, archive: null, archiveQuery: '', graphic: ''});
   $('production-selected').hidden = true;
-  $('production-graphic-preview').hidden = true;
-  $('production-graphic-preview').removeAttribute('src');
   $('production-graphic-list').replaceChildren();
   $('production-select').replaceChildren(new Option('选择节目', ''));
   for (const id of ['production-player-status', 'production-take-result', 'production-rundown-conflict',
@@ -839,17 +837,33 @@ bindProduction('production-extension-form', 'submit', event => {
   return productionUpdateRundown({extend_item: item, extension_frames: Number(seconds)*25});
 });
 
+function productionClearGraphicPreview() {
+  if (productionView.graphic) URL.revokeObjectURL(productionView.graphic);
+  productionView.graphic = '';
+  $('production-graphic-result').hidden = true;
+  $('production-graphic-preview').removeAttribute('src');
+}
+
+$('production-graphic-form').addEventListener('input', event => {
+  const template = event.currentTarget.elements.namedItem('template');
+  $('production-graphic-target').textContent = '目标图层 · ' + template.selectedOptions[0].textContent;
+  productionClearGraphicPreview();
+});
+
 bindProduction('production-graphic-form', 'submit', async event => {
-  const fields = productionFields(event.currentTarget);
+  const form = event.currentTarget;
+  const fields = productionFields(form);
   const input = {template: fields.template, text: fields.text, font_size: Number(fields.font_size),
     duration_frames: Number(fields.duration_frames)};
   if (fields.on_frame) input.on_frame = productionFrame(fields.on_frame);
   if (event.submitter?.value !== 'publish') {
-    const graphic = await productionMedia(productionPath() + '/overlays/preview.png', json('POST', input));
-    if (productionView.graphic) URL.revokeObjectURL(productionView.graphic);
+    const scope = productionView.scope;
+    productionClearGraphicPreview();
+    const graphic = await productionMedia(productionPath() + '/overlays/preview.png?guides=1', json('POST', input));
+    if (scope !== productionView.scope || JSON.stringify(productionFields(form)) !== JSON.stringify(fields)) return;
     productionView.graphic = URL.createObjectURL(graphic);
     $('production-graphic-preview').src = productionView.graphic;
-    $('production-graphic-preview').hidden = false;
+    $('production-graphic-result').hidden = false;
     return;
   }
   const result = await api(productionPath() + '/overlays', json('POST', input));
