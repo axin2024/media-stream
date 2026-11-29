@@ -1,13 +1,17 @@
 package web
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/axin2024/media-stream/internal/catalog"
 )
@@ -61,10 +65,12 @@ func (s *Server) productionArchive(w http.ResponseWriter, r *http.Request, actor
 	to, toErr := strconv.ParseInt(query.Get("to_frame"), 10, 64)
 	track := query.Get("track")
 	format := query.Get("format")
-	if strings.HasPrefix(r.URL.Path, "/media/archive/") {
+	if strings.HasSuffix(r.URL.Path, "/audio.wav") {
+		format = "audio"
+	} else if strings.HasPrefix(r.URL.Path, "/media/archive/") {
 		format = "playlist"
 	}
-	if fromErr != nil || toErr != nil || (format != "" && format != "playlist") {
+	if fromErr != nil || toErr != nil || (format != "" && format != "playlist" && format != "audio") {
 		s.fail(w, r, &catalog.ProductionInputError{Field: "range", Cause: "from_frame and to_frame are required"})
 		return
 	}
@@ -72,6 +78,14 @@ func (s *Server) productionArchive(w http.ResponseWriter, r *http.Request, actor
 	if err != nil {
 		s.fail(w, r, err)
 		return
+	}
+	if format == "audio" {
+		if !s.archiveAudio.TryLock() {
+			w.Header().Set("Retry-After", "1")
+			reply(w, 503, map[string]string{"code": "archive_audio_busy", "message": "another programme audio export is running"})
+			return
+		}
+		defer s.archiveAudio.Unlock()
 	}
 	result := productionArchive{Production: p.ID, AsRun: p.AsRunRev, State: "incomplete", Track: track, From: from, To: to,
 		Missing: []archiveInterval{}, Segments: []archiveTrack{}}
@@ -97,7 +111,7 @@ func (s *Server) productionArchive(w http.ResponseWriter, r *http.Request, actor
 	}
 	if len(result.Missing) > 0 || len(intact) == 0 {
 		status := 200
-		if format == "playlist" {
+		if format != "" {
 			status = 409
 		}
 		reply(w, status, result)
@@ -113,6 +127,10 @@ func (s *Server) productionArchive(w http.ResponseWriter, r *http.Request, actor
 	}
 	digest := sha256.Sum256(encoded)
 	result.Digest = hex.EncodeToString(digest[:])
+	if format == "audio" {
+		s.exportProductionAudio(w, r, result, intact)
+		return
+	}
 	if format != "playlist" {
 		reply(w, 200, result)
 		return
@@ -122,4 +140,36 @@ func (s *Server) productionArchive(w http.ResponseWriter, r *http.Request, actor
 	list = strings.ReplaceAll(list, "\nparts/", "\n/media/vod/"+p.Output+"/parts/")
 	w.Header().Set("X-Archive-SHA256", result.Digest)
 	writePlaylist(w, list)
+}
+
+func (s *Server) exportProductionAudio(w http.ResponseWriter, r *http.Request, result productionArchive, parts []catalog.Segment) {
+	if digest := r.URL.Query().Get("digest"); digest != "" && digest != result.Digest {
+		s.fail(w, r, catalog.ErrConflict)
+		return
+	}
+	workspace, cleanup, err := s.Files.Workspace()
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	defer cleanup()
+	ctx, cancel := context.WithTimeout(r.Context(), 75*time.Second)
+	defer cancel()
+	path := filepath.Join(workspace, "audio.wav")
+	err = s.FFmpeg.ProductionArchiveAudio(ctx, s.Files, parts, result.From, result.To, path)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	defer file.Close()
+	name := fmt.Sprintf("programme-%s-%d-%d.wav", result.Production, result.From, result.To)
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
+	w.Header().Set("Content-Type", "audio/wav")
+	w.Header().Set("X-Archive-SHA256", result.Digest)
+	http.ServeContent(w, r, name, time.Time{}, file)
 }

@@ -41,6 +41,7 @@
 .production-asrun li{display:grid;grid-template-columns:minmax(140px,1fr) minmax(90px,1fr) minmax(90px,1fr);gap:10px;align-items:baseline}
 .production-asrun li[data-reason=source_unavailable]{background:#fff0d7;border-radius:5px}
 .production-asrun small{color:var(--muted)}
+.production-asrun button{grid-column:1/-1;justify-self:start}
 #production-take-result,#production-rundown-conflict,#production-archive-status{margin-top:12px;overflow-wrap:anywhere}
 #production-rundown-conflict,#production-archive-missing{color:var(--danger)}
 .graphic-target{grid-column:1/-1;color:var(--muted)}

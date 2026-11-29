@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/axin2024/media-stream/internal/catalog"
@@ -29,6 +30,7 @@ type Server struct {
 	Log          *slog.Logger
 	SecureCookie bool
 	IngestSlots  chan struct{}
+	archiveAudio sync.Mutex
 }
 
 type authorized func(http.ResponseWriter, *http.Request, catalog.Identity)

@@ -309,9 +309,10 @@
               <label>回放画质 <select name="track"><option>720p</option><option>360p</option><option>240p</option></select></label>
               <button id="production-archive-check">核验所选区间</button>
             </form>
-            <p id="production-archive-status" role="status"></p>
+            <p id="production-archive-status" role="status" tabindex="-1"></p>
             <ul id="production-archive-missing"></ul>
             <div class="buttons"><button id="production-archive-play" class="secondary" type="button" hidden>播放所选区间</button>
+              <button id="production-archive-audio" class="secondary" type="button" hidden>下载节目声轨 WAV</button>
               <button id="production-archive-export" class="secondary" type="button" hidden>导出交付清单</button></div>
             <video id="production-archive-video" controls playsinline preload="none" aria-label="归档区间" hidden></video>
           </section>

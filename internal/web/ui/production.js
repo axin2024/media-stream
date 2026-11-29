@@ -133,7 +133,8 @@ function productionReset() {
   for (const id of ['production-player-status', 'production-take-result', 'production-rundown-conflict',
     'production-asrun-list', 'production-archive-status', 'production-archive-missing']) $(id).replaceChildren();
   for (const id of ['production-asrun-more', 'production-asrun-export', 'production-archive-play', 'production-archive-export',
-    'production-archive-video']) $(id).hidden = true;
+    'production-archive-video', 'production-archive-audio']) $(id).hidden = true;
+  delete $('production-archive-status').dataset.digest;
   $('production-archive-form').reset();
 }
 
@@ -663,10 +664,35 @@ async function productionReadAsRun(more = false) {
     row.dataset.reason = entry.plan.reason;
     const label = productionElement('strong', productionTime(entry.actual_in_frame) + ' – ' + productionTime(entry.actual_out_frame));
     const detail = productionElement('span', (productionReasonLabels[entry.plan.reason] ?? entry.plan.reason) +
-      ' · ' + productionTitle(entry.plan.source.slot_id));
-    const align = productionElement('small', '计划 ' + productionTime(entry.plan.planned_in_frame) + ' · ' +
+      ' · 实播 ' + productionTitle(entry.plan.source.slot_id));
+    const offset = entry.actual_in_frame - entry.plan.planned_in_frame;
+    const timing = entry.plan.item_id
+      ? '计划开点 ' + productionTime(entry.plan.planned_in_frame) + ' · 距计划开点 ' + (offset > 0 ? '+' : '') + offset + ' 帧'
+      : '无计划段落';
+    const intended = entry.plan.intended_slot ? ' · 目标源 ' + productionTitle(entry.plan.intended_slot) : '';
+    const align = productionElement('small', timing + intended + ' · ' +
       (published ? '编码分片 ' + entry.segment_sequence + (entry.take_id ? ' · TAKE ' + entry.take_id : '') : '等待编码确认'));
     row.append(label, detail, align);
+    if (published && productionView.snapshot.state === 'sealed') {
+      const open = productionElement('button', '查看该段录像');
+      open.type = 'button';
+      open.className = 'secondary';
+      open.addEventListener('click', async () => {
+        if (productionView.busy) return;
+        const form = $('production-archive-form');
+        form.elements.from.value = productionTime(entry.actual_in_frame);
+        form.elements.to.value = productionTime(entry.actual_out_frame);
+        try {
+          const result = await productionCheckArchive(entry.actual_in_frame, entry.actual_out_frame, form.elements.track.value);
+          if (result) $(result.state === 'complete' ? 'production-archive-play' : 'production-archive-status').focus();
+        } catch (error) {
+          const status = $('production-archive-status');
+          status.textContent = error.message;
+          status.focus();
+        }
+      });
+      row.append(open);
+    }
     return row;
   }));
 }
@@ -891,30 +917,57 @@ bindProduction('production-asrun-export', 'click', async () => {
   if (!scopeChanged()) productionDownload('as-run-' + productionView.id + '.json', {...read, items: entries});
   function scopeChanged() { return ticket !== productionView.scope; }
 });
-bindProduction('production-archive-form', 'submit', async event => {
-  const fields = productionFields(event.currentTarget);
-  const from = productionFrame(fields.from);
-  const to = productionFrame(fields.to);
+async function productionCheckArchive(from, to, track) {
   if (to <= from) throw new Error('结束时码需晚于开始时码。');
-  productionStopPlayer('production-archive-video');
-  $('production-archive-video').hidden = true;
-  const query = new URLSearchParams({from_frame: from, to_frame: to, track: fields.track});
-  const result = await api(productionPath() + '/archive?' + query);
-  productionView.archive = result;
+  const scope = productionView.scope;
+  const query = new URLSearchParams({from_frame: from, to_frame: to, track});
+  productionView.archive = null;
   productionView.archiveQuery = query;
+  productionStopPlayer('production-archive-video');
+  for (const id of ['production-archive-video', 'production-archive-play', 'production-archive-export', 'production-archive-audio']) $(id).hidden = true;
+  const status = $('production-archive-status');
+  status.textContent = '正在核验所选区间。';
+  delete status.dataset.digest;
+  $('production-archive-missing').replaceChildren();
+  const current = () => scope === productionView.scope && query === productionView.archiveQuery;
+  const result = await api(productionPath() + '/archive?' + query).catch(error => {
+    if (current()) {
+      status.textContent = error.message;
+      throw error;
+    }
+  });
+  if (!current()) return;
+  productionView.archive = result;
   const complete = result.state === 'complete' && !!result.archive_digest;
-  $('production-archive-status').textContent = complete
+  status.textContent = complete
     ? '完整 · ' + productionTime(result.actual_from_frame) + ' – ' + productionTime(result.actual_to_frame) + ' · SHA-256 ' + result.archive_digest
     : '所选区间存在缺片。';
-  $('production-archive-status').dataset.digest = result.archive_digest ?? '';
+  status.dataset.digest = result.archive_digest ?? '';
   $('production-archive-missing').replaceChildren(...result.missing.map(item =>
     productionElement('li', productionTime(item.from_frame) + ' – ' + productionTime(item.to_frame) + ' · ' +
       ((item.to_frame - item.from_frame) / 25).toFixed(2) + ' 秒 · ' + item.source)));
   $('production-archive-play').hidden = !complete;
+  $('production-archive-audio').hidden = !complete;
   $('production-archive-export').hidden = false;
+  return result;
+}
+bindProduction('production-archive-form', 'submit', event => {
+  const fields = productionFields(event.currentTarget);
+  return productionCheckArchive(productionFrame(fields.from), productionFrame(fields.to), fields.track);
 });
 bindProduction('production-archive-play', 'click', () => productionPlay('production-archive-video',
   '/media/archive/' + encodeURIComponent(productionView.id) + '/index.m3u8?' + productionView.archiveQuery, 'production-player-status'));
+bindProduction('production-archive-audio', 'click', async () => {
+  const archive = productionView.archive;
+  const query = new URLSearchParams(productionView.archiveQuery);
+  query.set('digest', archive.archive_digest);
+  await api('/api/playback-cookie', {method: 'POST'});
+  if (archive !== productionView.archive) return;
+  const link = productionElement('a');
+  link.href = '/media/archive/' + encodeURIComponent(productionView.id) + '/audio.wav?' + query;
+  link.download = '';
+  link.click();
+});
 bindProduction('production-archive-export', 'click', () => productionDownload('archive-' + productionView.id + '.json', productionView.archive));
 const productionCompactStage = matchMedia('(max-width: 880px)');
 $('production-preview-panel').open = !productionCompactStage.matches;

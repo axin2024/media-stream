@@ -41,6 +41,7 @@ func (s *Server) productionRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+production+"/as-run", s.handle(s.productionAsRun))
 	mux.HandleFunc("GET "+production+"/archive", s.handle(s.productionArchive))
 	mux.HandleFunc("GET /media/archive/{production}/index.m3u8", s.handle(s.productionArchive))
+	mux.HandleFunc("GET /media/archive/{production}/audio.wav", s.handle(s.productionArchive))
 }
 
 func (s *Server) listProductions(w http.ResponseWriter, r *http.Request, actor catalog.Identity) {

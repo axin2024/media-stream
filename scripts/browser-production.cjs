@@ -93,6 +93,13 @@ async function run() {
     assert.equal(boundaries.at(-1)[1], to);
     assert.equal(boundaries.reduce((total, [start, end]) => total + end-start, 0), to-from);
     const archive = page.locator('#production-archive-form');
+    const rowLink = fallback.first().getByRole('button', {name: '查看该段录像'});
+    await rowLink.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement.id === 'production-archive-play');
+    assert.equal(await archive.getByLabel('起始时码').inputValue(), timecode(boundaries[0][0]));
+    assert.equal(await archive.getByLabel('结束时码').inputValue(), timecode(boundaries[0][1]));
+    assert.match(await fallback.first().textContent(), /实播.*计划开点.*\+\d+ 帧.*目标源.*CAM-A/);
     await archive.getByLabel('起始时码').fill(timecode(from));
     await archive.getByLabel('结束时码').fill(timecode(to));
     await archive.getByRole('button', {name: '核验所选区间'}).click();
@@ -109,6 +116,11 @@ async function run() {
     await page.getByRole('button', {name: '导出交付清单'}).click();
     const download = await downloadPromise;
     assert.equal(download.suggestedFilename(), 'archive-' + production + '.json');
+    const wavPromise = page.waitForEvent('download');
+    await page.getByRole('button', {name: '下载节目声轨 WAV'}).click();
+    const wav = await wavPromise;
+    assert.equal(wav.suggestedFilename(), `programme-${production}-${from}-${to}.wav`);
+    assert.equal(await wav.failure(), null);
     if (process.env.MEDIA_STREAM_TEST_MONITOR_EVIDENCE) {
       for (const width of [1440, 390]) {
         await page.setViewportSize({width, height: 844});
@@ -119,6 +131,15 @@ async function run() {
       }
     }
     await page.setViewportSize({width: 390, height: 844});
+    const last = fallback.last();
+    await last.getByRole('button', {name: '查看该段录像'}).click();
+    await page.waitForFunction(() => document.activeElement.id === 'production-archive-play');
+    assert.equal(await archive.getByLabel('起始时码').inputValue(), timecode(boundaries.at(-1)[0]));
+    assert.equal(await archive.getByLabel('结束时码').inputValue(), timecode(boundaries.at(-1)[1]));
+    if (process.env.MEDIA_STREAM_TEST_MONITOR_EVIDENCE) {
+      await last.screenshot({path: join(process.env.MEDIA_STREAM_TEST_MONITOR_EVIDENCE, 'as-run-outage-390.png')});
+      await page.locator('#production-archive-form').screenshot({path: join(process.env.MEDIA_STREAM_TEST_MONITOR_EVIDENCE, 'as-run-selected-range-390.png')});
+    }
     await page.waitForFunction(() => !document.querySelector('#production-preview-panel').open);
     await page.locator('#production-preview-panel summary').focus();
     await page.keyboard.press('Enter');
@@ -135,7 +156,7 @@ async function run() {
     }
     assert.deepEqual(pageErrors, []);
     console.log(JSON.stringify({browser: browser.version(), monitors: 4, alignment_ms: -200, programme_playable: true, preview_playable: true,
-      verified_slate_intervals: boundaries, archive_digest: digest, archive_playable: true, download: true,
+      verified_slate_intervals: boundaries, archive_digest: digest, archive_playable: true, download: true, wav_download: true, row_navigation: true,
       source_last_frames: Object.fromEntries(finalFrames.map(([id, , end]) => [id, end])), preview_audio: 'CAM-B',
       lease: leaseSummary, viewport_widths: [1440, 390, 320], page_errors: 0}));
   } finally {

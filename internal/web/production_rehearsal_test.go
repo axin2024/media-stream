@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -244,6 +245,20 @@ func TestMySQLProductionRehearsal(t *testing.T) {
 	if !bytes.Contains(list, []byte("#EXT-X-ENDLIST")) || !bytes.Contains(list, []byte("/media/vod/"+start.Output+"/parts/720p/")) {
 		t.Fatalf("archive manifest invalid: %s", list)
 	}
+	audio := fmt.Sprintf("/media/archive/%s/audio.wav", start.ID)
+	f.expect("GET", audio+"?from_frame=800&to_frame=850&track=720p", outsider, nil, nil, 404)
+	f.expect("GET", audio+"?from_frame=825&to_frame=1075&track=720p&digest=wrong", editor, nil, nil, 409)
+	wave := f.expect("GET", audio+"?from_frame=800&to_frame=850&track=720p", editor, nil, nil, 200)
+	path := filepath.Join(f.work, "archive-audio.wav")
+	must(t, os.WriteFile(path, wave, 0600))
+	pcm := f.decode(path, "-map", "0:a:0", "-vn", "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:1")
+	if len(pcm) != 2*48000*4 {
+		t.Fatalf("A11 archive WAV has %d samples per channel, wanted 96000", len(pcm)/4)
+	}
+	if archivePeak(pcm[:48000*4]) < 2000 || archivePeak(pcm[48000*4:]) > 500 {
+		t.Fatalf("A11 audio did not cross from camera into slate at the one-second boundary: peaks %d and %d", archivePeak(pcm[:48000*4]), archivePeak(pcm[48000*4:]))
+	}
+	t.Logf("A11 archive WAV: 800–850, 96000 stereo samples, camera peak %d, slate peak %d", archivePeak(pcm[:48000*4]), archivePeak(pcm[48000*4:]))
 	browser := runProductionBrowser(f, 825, 1075, result.Digest)
 	archiveSegment := result.Segments[0]
 	matches, err := filepath.Glob(filepath.Join(f.work, "blobs", "media", "*", "*"))
@@ -269,6 +284,7 @@ func TestMySQLProductionRehearsal(t *testing.T) {
 		t.Fatalf("A12 wrong missing interval: %+v", missing)
 	}
 	f.expect("GET", rangeURL+"&format=playlist", editor, nil, nil, 409)
+	f.expect("GET", audio+"?from_frame=825&to_frame=1075&track=720p", editor, nil, nil, 409)
 	t.Logf("A5–A13: %d frames, %d as-run entries, one TAKE at %d, 125 graphic frames, real outage %.3fs, exactly %d contiguous slate frames", covered, len(entries), *published.Actual, outage.Seconds(), gapEnd-gapStart)
 	if file := os.Getenv("MEDIA_STREAM_TEST_PRODUCTION_REPORT"); file != "" {
 		opening := make([]map[string]any, 0, len(intros))
@@ -283,6 +299,15 @@ func TestMySQLProductionRehearsal(t *testing.T) {
 			"opening_inputs": opening, "camera_a_first": firstReceipt, "camera_a_recovered": returnReceipt, "camera_c_cli": cliUpload}
 		writeProductionEvidence(t, file, report)
 	}
+}
+
+func archivePeak(pcm []byte) int {
+	peak := 0
+	for i := 0; i < len(pcm); i += 2 {
+		value := int(int16(binary.LittleEndian.Uint16(pcm[i:])))
+		peak = max(peak, value, -value)
+	}
+	return peak
 }
 
 func uploadProductionCamera(f *productionFixture, direct []byte) bool {
