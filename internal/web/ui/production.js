@@ -11,6 +11,7 @@ const productionTakeLabels = {queued: '待编码', published: '已播出', fence
 const productionReasonLabels = {rundown: '串联单', director: '导播切换', source_unavailable: '源失联 · 备用垫片',
   rundown_gap: '编排留白 · 备用垫片', take_source_unavailable: '预选源不可用', source_render_failed: '源编码失败 · 备用垫片'};
 const productionKindLabels = {live: '直播', clip: '片段', slate: '垫片', advert: '固定广告'};
+const productionAudioLabels = {stereo: '立体声', left: '左声道', right: '右声道', mute: '静音'};
 const productionRoot = '/api/productions';
 const productionVisible = () => !$('production-workbench').hidden && !!state.me;
 const productionPath = () => productionRoot + '/' + encodeURIComponent(productionView.id);
@@ -183,11 +184,18 @@ function productionRenderState() {
   $('production-since').textContent = value.started_at
     ? '开播时间 ' + new Intl.DateTimeFormat('zh-CN', {dateStyle: 'short', timeStyle: 'medium', timeZone: value.timezone}).format(new Date(value.started_at))
     : '时区 ' + value.timezone;
-  $('production-controller').textContent = (value.controller || '待领取') + ' · 代际 ' + value.control_epoch + ' · 备用 ' + value.fallback_slot +
-    (value.control_until ? ' · 剩余 ' + Math.max(0, Math.ceil((Date.parse(value.control_until) - Date.now()) / 1000)) + ' 秒' : '');
   const controlEnabled = draft || active;
+  const leaseRemaining = Date.parse(value.control_until) - Date.now();
+  const leaseState = !controlEnabled ? '已结束'
+    : !value.control_until ? '待领取'
+    : leaseRemaining > 0 ? '有效 · 剩余 ' + Math.ceil(leaseRemaining / 1000) + ' 秒' : '已过期';
+  $('production-controller').textContent = value.controller || '—';
+  $('production-control-epoch').textContent = String(value.control_epoch);
+  $('production-lease-state').textContent = leaseState;
+  const fallback = productionView.slots.find(slot => slot.slot_id === value.fallback_slot);
+  $('production-continuity-source').textContent = productionTitle(value.fallback_slot) + (fallback ? ' · ' + productionKindLabels[fallback.kind] : '');
   $('production-control').hidden = !productionCanControl();
-  $('production-claim').disabled = !controlEnabled || !!(value.control_until && Date.parse(value.control_until) > Date.now() && !held && value.controller !== state.me?.name);
+  $('production-claim').disabled = !controlEnabled || (leaseRemaining > 0 && !held && value.controller !== state.me?.name);
   $('production-start').disabled = !held || !draft;
   $('production-end').disabled = !held || !active;
   $('production-take').disabled = !held || !active || !value.preview_slot || productionView.take?.state === 'queued';
@@ -235,7 +243,7 @@ function productionRenderPreview() {
     video.hidden = true;
     status.hidden = false;
     status.textContent = !selected ? '请在机位监看区选择预监源。'
-      : slot?.lost_at ? '源失联 · ' + (slot.last_source_frame == null ? '暂无输入帧' : '最后收到帧 ' + slot.last_source_frame)
+      : slot?.lost_at ? '源失联 · ' + productionLastFrame(slot)
       : monitor && productionCanControl() ? '等待可用画面，可在机位监看区载入预监。'
       : '当前视图无可播放的预监画面。';
     return;
@@ -246,6 +254,12 @@ function productionRenderPreview() {
     video.src = monitor.url;
     video.play().catch(() => {});
   }
+}
+
+function productionLastFrame(slot) {
+  if (slot.last_source_frame == null) return '尚无输入帧';
+  if (slot.last_received_frame == null) return '最后帧源时码不可用';
+  return '最后帧源时码 ' + productionTime(slot.last_received_frame) + ' · 第 ' + slot.last_received_frame + ' 帧';
 }
 
 function productionFillSlots(select, slots) {
@@ -280,9 +294,10 @@ function productionRenderSlots() {
   $('production-monitor-refresh').hidden = !productionCanControl();
   for (const slot of subset) {
     const monitor = productionView.monitors.get(slot.slot_id);
-    monitor.info.textContent = (slot.lost_at ? '失联 · ' : '') +
-      (slot.timecode_zero_ms == null ? '待校时' : '偏移 ' + slot.alignment_ms + ' ms') + ' · ' +
-      (slot.last_source_frame == null ? '尚无输入帧' : '最后收到帧 ' + slot.last_source_frame);
+    const signal = slot.lost_at ? '失联' : slot.last_source_frame == null ? '等待信号' : '已收到信号';
+    const alignment = slot.timecode_zero_ms == null ? '待校时' : '偏移 ' + slot.alignment_ms + ' ms';
+    monitor.info.textContent = [signal, alignment, productionLastFrame(slot)].join(' · ');
+    monitor.audio.textContent = '节目声道 ' + (productionAudioLabels[slot.audio_channel] ?? slot.audio_channel);
   }
 }
 
@@ -301,9 +316,10 @@ function productionMonitorCard(slot) {
   video.playsInline = true;
   video.setAttribute('aria-label', id + ' 预监');
   const info = productionElement('p');
+  const audio = productionElement('p');
   const toolbar = productionElement('div');
   toolbar.className = 'buttons';
-  const monitor = {card, video, info, tally, url: '', last: null, preview: null};
+  const monitor = {card, video, info, audio, tally, url: '', last: null, preview: null};
   if (productionCanControl()) {
     const listen = productionElement('button', '试听');
     listen.type = 'button';
@@ -335,7 +351,7 @@ function productionMonitorCard(slot) {
     monitor.preview = preview;
     toolbar.append(listen, preview);
   }
-  card.append(title, tally, video, info, toolbar);
+  card.append(title, tally, video, info, audio, toolbar);
   productionView.monitors.set(id, monitor);
   return card;
 }

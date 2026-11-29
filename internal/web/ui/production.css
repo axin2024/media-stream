@@ -19,6 +19,8 @@
 .production-monitors .buttons{gap:4px;margin-top:6px}
 .production-monitors button{padding:4px 7px;min-height:31px;font-size:13px}
 .production-monitors p{font-size:12px;color:var(--muted);margin-top:5px}
+.production-control-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px;margin:0 0 12px}
+.production-control-facts dd{margin:0;overflow-wrap:anywhere}
 .production-monitors button[aria-pressed=true]{background:var(--green);color:#fff}
 #production-monitor-bank{display:block;margin-top:10px}
 .production-rundown,.production-asrun{margin:12px 0 0;max-height:460px;overflow:auto}

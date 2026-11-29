@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const {join} = require('node:path');
 const {chromium} = require(process.env.MEDIA_STREAM_TEST_PLAYWRIGHT || 'playwright');
 const root = process.env.STUDIO_TEST_URL;
 const token = process.env.STUDIO_TEST_TOKEN;
@@ -38,9 +39,35 @@ async function run() {
     assert.match(await page.locator('#production-program').textContent(), /CAM-B/);
     assert.match(await page.locator('#production-preview-fact').textContent(), /CAM-B/);
     assert.equal(await page.locator('#production-state').getAttribute('data-on-air'), 'false');
-    assert.match(await page.locator('#production-controller').textContent(), /relief-director.*代际 2.*CONT/);
+    const headers = {Authorization: 'Bearer ' + token};
+    const productionPath = new URL('/api/productions/' + production, root).href;
+    const snapshot = await (await page.request.get(productionPath, {headers})).json();
+    const slots = await (await page.request.get(productionPath + '/slots', {headers})).json();
+    const continuity = slots.find(slot => slot.slot_id === snapshot.fallback_slot);
+    const leaseSummary = {
+      holder: await page.locator('#production-controller').textContent(),
+      epoch: Number(await page.locator('#production-control-epoch').textContent()),
+      state: await page.locator('#production-lease-state').textContent(),
+      fallback: await page.locator('#production-continuity-source').textContent(),
+    };
+    assert.equal(leaseSummary.holder, snapshot.controller);
+    assert.equal(leaseSummary.epoch, snapshot.control_epoch);
+    assert.equal(leaseSummary.state, '已结束');
+    assert.equal(leaseSummary.fallback, continuity.title + ' · ' + continuity.slot_id + ' · 垫片');
+    assert.equal(await page.locator('#production-claim').isDisabled(), true);
     await page.waitForFunction(() => document.querySelectorAll('#production-monitors video').length === 4);
-    assert.match(await page.locator('[data-slot="CAM-A"] p').textContent(), /-200 ms/);
+    const finalFrames = [['CAM-A', 1205, 1304], ['CAM-B', 1200, 1299]];
+    for (const [id, start, end] of finalFrames) {
+      const slot = slots.find(value => value.slot_id === id);
+      assert.equal(slot.last_source_frame, start);
+      assert.equal(slot.last_received_frame, end);
+      await page.locator('[data-slot="' + id + '"]').getByRole('heading', {name: new RegExp(id)}).waitFor();
+      const facts = page.locator('[data-slot="' + id + '"] p');
+      assert.match(await facts.first().textContent(), /已收到信号/);
+      assert.ok((await facts.first().textContent()).includes('最后帧源时码 ' + timecode(end) + ' · 第 ' + end + ' 帧'));
+      assert.match(await facts.nth(1).textContent(), /节目声道/);
+    }
+    assert.match(await page.locator('[data-slot="CAM-A"] p').first().textContent(), /-200 ms/);
     await page.getByRole('button', {name: '载入预监', exact: true}).click();
     await page.waitForFunction(() => Array.from(document.querySelectorAll('#production-monitors video'))
       .every(video => video.readyState >= 2 && video.videoWidth === 480 && video.currentTime > 0));
@@ -49,10 +76,12 @@ async function run() {
       return preview.readyState >= 2 && preview.currentTime > 0 && preview.muted && !preview.hidden;
     });
     assert.equal(await page.locator('[data-slot="CAM-B"]').getAttribute('data-preview'), 'true');
-    const first = page.locator('[data-slot="CAM-A"]');
-    await first.getByRole('button', {name: '试听'}).click();
-    assert.deepEqual(await page.locator('#production-monitors video').evaluateAll(videos => videos.map(video => video.muted)), [false, true, true, true]);
-    await first.getByRole('button', {name: '试听'}).click();
+    const second = page.locator('[data-slot="CAM-B"]');
+    const listen = second.getByRole('button', {name: '试听'});
+    await listen.focus();
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await page.locator('#production-monitors video').evaluateAll(videos => videos.map(video => video.muted)), [true, false, true, true]);
+    await page.keyboard.press('Enter');
     await page.getByRole('button', {name: '播放主输出'}).click();
     await page.waitForFunction(() => document.querySelector('#production-video').readyState >= 2);
 
@@ -80,6 +109,15 @@ async function run() {
     await page.getByRole('button', {name: '导出交付清单'}).click();
     const download = await downloadPromise;
     assert.equal(download.suggestedFilename(), 'archive-' + production + '.json');
+    if (process.env.MEDIA_STREAM_TEST_MONITOR_EVIDENCE) {
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({width, height: 844});
+        await second.screenshot({path: join(process.env.MEDIA_STREAM_TEST_MONITOR_EVIDENCE, `camera-b-${width}.png`)});
+        await page.locator('#production-control').screenshot({
+          path: join(process.env.MEDIA_STREAM_TEST_MONITOR_EVIDENCE, `control-${width}.png`),
+        });
+      }
+    }
     await page.setViewportSize({width: 390, height: 844});
     await page.waitForFunction(() => !document.querySelector('#production-preview-panel').open);
     await page.locator('#production-preview-panel summary').focus();
@@ -97,7 +135,9 @@ async function run() {
     }
     assert.deepEqual(pageErrors, []);
     console.log(JSON.stringify({browser: browser.version(), monitors: 4, alignment_ms: -200, programme_playable: true, preview_playable: true,
-      verified_slate_intervals: boundaries, archive_digest: digest, archive_playable: true, download: true, viewport_widths: [1440, 390, 320], page_errors: 0}));
+      verified_slate_intervals: boundaries, archive_digest: digest, archive_playable: true, download: true,
+      source_last_frames: Object.fromEntries(finalFrames.map(([id, , end]) => [id, end])), preview_audio: 'CAM-B',
+      lease: leaseSummary, viewport_widths: [1440, 390, 320], page_errors: 0}));
   } finally {
     await browser.close();
   }

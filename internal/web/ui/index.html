@@ -194,7 +194,12 @@
           </section>
           <section id="production-control" class="panel production-section" aria-labelledby="production-control-title">
             <h2 id="production-control-title">切换与接管</h2>
-            <p id="production-controller"></p>
+            <dl class="production-control-facts">
+              <dt>控制持有者</dt><dd id="production-controller"></dd>
+              <dt>控制代际</dt><dd id="production-control-epoch"></dd>
+              <dt>租约状态</dt><dd id="production-lease-state"></dd>
+              <dt>备用源</dt><dd id="production-continuity-source"></dd>
+            </dl>
             <div class="buttons">
               <button id="production-claim" type="button">领取或续期控制</button>
               <button id="production-start" type="button" class="secondary">开播</button>

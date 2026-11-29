@@ -9,15 +9,16 @@ import (
 )
 
 type ProductionSlot struct {
-	ID         string     `json:"slot_id"`
-	Title      string     `json:"title"`
-	Kind       string     `json:"kind"`
-	Audio      string     `json:"audio_channel"`
-	ZeroMS     *int64     `json:"timecode_zero_ms,omitempty"`
-	Alignment  int64      `json:"alignment_ms"`
-	ObservedAt *time.Time `json:"observed_at,omitempty"`
-	LastFrame  *int64     `json:"last_source_frame,omitempty"`
-	LostAt     *time.Time `json:"lost_at,omitempty"`
+	ID                string     `json:"slot_id"`
+	Title             string     `json:"title"`
+	Kind              string     `json:"kind"`
+	Audio             string     `json:"audio_channel"`
+	ZeroMS            *int64     `json:"timecode_zero_ms,omitempty"`
+	Alignment         int64      `json:"alignment_ms"`
+	ObservedAt        *time.Time `json:"observed_at,omitempty"`
+	LastFrame         *int64     `json:"last_source_frame,omitempty"`
+	LastReceivedFrame *int64     `json:"last_received_frame,omitempty"`
+	LostAt            *time.Time `json:"lost_at,omitempty"`
 }
 
 type SlotSettings struct {
@@ -42,24 +43,38 @@ type ProductionInput struct {
 	Replay      bool  `json:"replay"`
 }
 
-const productionSlotSelect = `SELECT slot_id,title,kind,audio_channel,timecode_zero_ms,alignment_ms,observed_at,last_source_frame,lost_at
-	FROM production_slots WHERE production_id=?`
+const productionSlotSelect = `SELECT s.slot_id,s.title,s.kind,s.audio_channel,s.timecode_zero_ms,
+	s.alignment_ms,s.observed_at,s.last_source_frame,i.source_frame+i.frame_count-1,s.lost_at
+	FROM production_slots s
+	LEFT JOIN production_inputs i ON i.production_id=s.production_id AND i.slot_id=s.slot_id AND i.source_frame=s.last_source_frame
+	WHERE s.production_id=?`
 
 func scanProductionSlot(row scanner) (ProductionSlot, error) {
 	var slot ProductionSlot
-	err := row.Scan(&slot.ID, &slot.Title, &slot.Kind, &slot.Audio, &slot.ZeroMS, &slot.Alignment, &slot.ObservedAt, &slot.LastFrame, &slot.LostAt)
+	err := row.Scan(
+		&slot.ID,
+		&slot.Title,
+		&slot.Kind,
+		&slot.Audio,
+		&slot.ZeroMS,
+		&slot.Alignment,
+		&slot.ObservedAt,
+		&slot.LastFrame,
+		&slot.LastReceivedFrame,
+		&slot.LostAt,
+	)
 	return slot, missing(err)
 }
 
 func readProductionSlot(ctx context.Context, db queryer, id, slot string) (ProductionSlot, error) {
-	return scanProductionSlot(db.QueryRowContext(ctx, productionSlotSelect+" AND slot_id=?", id, slot))
+	return scanProductionSlot(db.QueryRowContext(ctx, productionSlotSelect+" AND s.slot_id=?", id, slot))
 }
 
 func (s *Store) ProductionSlots(ctx context.Context, actor Identity, id string) ([]ProductionSlot, error) {
 	if _, err := s.Production(ctx, actor, id); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, productionSlotSelect+" ORDER BY slot_id", id)
+	rows, err := s.db.QueryContext(ctx, productionSlotSelect+" ORDER BY s.slot_id", id)
 	if err != nil {
 		return nil, err
 	}
