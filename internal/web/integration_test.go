@@ -179,6 +179,9 @@ func TestMySQLFFmpegHTTPPlaybackAndClip(t *testing.T) {
 		t.Fatalf("missing subtitle group: %s", master)
 	}
 	client.request("GET", vod+"/captions/"+caption.ID+".vtt", viewer, nil, nil, 200)
+	if script := os.Getenv("MEDIA_STREAM_TEST_PLAYBACK_BROWSER"); script != "" {
+		verifyPlaybackStates(t, client, db, dsn, owner, rec.ID, script)
+	}
 	request := catalog.EditRequest{Revision: rec.Revision, FromMS: 800, ToMS: 2_400, Caption: caption.ID}
 	headers := map[string]string{"Idempotency-Key": "edit-1"}
 	edit := parsed[catalog.Edit](t, client.request("POST", "/api/recordings/"+id+"/edits", editor, jsonInput(t, request), headers, 202))

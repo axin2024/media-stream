@@ -59,7 +59,8 @@
         </aside>
         <section class="panel stage">
           <div class="section-heading"><div><span id="selection-type" class="eyebrow">监看</span><h2 id="selection-title">选择频道或回放</h2></div><span id="state" class="state">待选择</span></div>
-          <video id="player" controls playsinline preload="metadata"></video>
+          <p id="player-availability" role="status" class="player-availability" hidden></p>
+          <video id="player" controls playsinline preload="metadata" hidden></video>
           <div class="controls">
             <button id="watch" disabled>开始播放</button>
             <label>画质 <select id="quality-level" disabled><option value="-1">自动</option></select></label>
@@ -173,18 +174,24 @@
               <div class="buttons"><button id="production-play" type="button" class="secondary">播放主输出</button><span id="production-player-status" aria-live="polite"></span></div>
               <dl class="production-facts">
                 <div><dt>当前画面</dt><dd id="production-program"></dd></div>
-                <div><dt>预监</dt><dd id="production-preview-fact"></dd></div>
                 <div><dt>节目时码</dt><dd id="production-frame"></dd></div>
                 <div><dt>下一段</dt><dd id="production-next"></dd></div>
               </dl>
               <p id="production-since"></p>
             </section>
-            <section class="panel" aria-labelledby="production-monitor-title">
-              <div class="section-heading"><h2 id="production-monitor-title">机位监看</h2><button id="production-monitor-refresh" type="button" class="secondary">载入预监</button></div>
-              <div id="production-monitors" class="production-monitors"></div>
-              <label id="production-monitor-bank" hidden>机位组 <select id="production-monitor-page"></select></label>
-            </section>
+            <details class="panel production-preview" id="production-preview-panel" open>
+              <summary><span>预监</span><strong id="production-preview-fact"></strong></summary>
+              <div class="preview-screen">
+                <video id="production-preview-video" muted playsinline loop preload="none" aria-label="当前选定的预监画面" hidden></video>
+                <p id="production-preview-status"></p>
+              </div>
+            </details>
           </div>
+          <section class="panel production-section" aria-labelledby="production-monitor-title">
+            <div class="section-heading"><h2 id="production-monitor-title">机位监看</h2><button id="production-monitor-refresh" type="button" class="secondary">载入预监</button></div>
+            <div id="production-monitors" class="production-monitors"></div>
+            <label id="production-monitor-bank" hidden>机位组 <select id="production-monitor-page"></select></label>
+          </section>
           <section id="production-control" class="panel production-section" aria-labelledby="production-control-title">
             <h2 id="production-control-title">切换与接管</h2>
             <p id="production-controller"></p>
@@ -196,7 +203,7 @@
             <form id="production-take-form">
               <label>转场 <select name="transition"><option value="cut">硬切</option><option value="dissolve">溶解</option></select></label>
               <label>溶解帧数 <input type="number" name="transition_frames" value="10" min="2" max="25"></label>
-              <button id="production-take">TAKE</button>
+              <button id="production-take" type="submit">切换到预监机位</button>
             </form>
             <p id="production-take-result" aria-live="polite"></p>
           </section>

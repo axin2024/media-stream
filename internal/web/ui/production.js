@@ -98,6 +98,7 @@ async function productionList(more = false) {
 }
 
 function productionReleaseMonitors() {
+  productionStopPlayer('production-preview-video');
   for (const monitor of productionView.monitors.values()) {
     monitor.video.pause();
     monitor.video.removeAttribute('src');
@@ -173,8 +174,9 @@ function productionRenderState() {
   const draft = stage === 'draft';
   const held = productionHeld();
   $('production-state').textContent = productionStatusLabels[stage] ?? stage;
+  $('production-state').dataset.onAir = String(active);
   $('production-program').textContent = productionTitle(value.program_slot);
-  $('production-preview-fact').textContent = productionTitle(value.preview_slot);
+  productionRenderPreview();
   $('production-frame').textContent = productionTime(value.program_frame);
   const next = productionView.rundown?.items.find(item => item.in_frame > value.program_frame);
   $('production-next').textContent = next ? next.title + ' · ' + productionTime(next.in_frame) : '—';
@@ -189,6 +191,7 @@ function productionRenderState() {
   $('production-start').disabled = !held || !draft;
   $('production-end').disabled = !held || !active;
   $('production-take').disabled = !held || !active || !value.preview_slot || productionView.take?.state === 'queued';
+  $('production-take').textContent = value.preview_slot ? '切换至 ' + productionTitle(value.preview_slot) : '切换到预监机位';
   $('production-play').disabled = value.program_frame === 0;
   $('production-slots').hidden = !productionCanConfigure();
   $('production-slot-form').hidden = !draft;
@@ -206,15 +209,51 @@ function productionRenderState() {
   $('production-rundown-rev').textContent = '版本 ' + value.rundown_rev;
   $('production-asrun-rev').textContent = '版本 ' + value.asrun_rev;
   for (const [id, monitor] of productionView.monitors) {
-    monitor.card.dataset.program = String(value.program_slot === id);
-    monitor.card.dataset.preview = String(value.preview_slot === id);
-    if (monitor.preview) monitor.preview.disabled = !held || !controlEnabled;
+    const onAir = active && value.program_slot === id;
+    const preview = value.preview_slot === id;
+    monitor.card.dataset.program = String(onAir);
+    monitor.card.dataset.preview = String(preview);
+    monitor.tally.textContent = [onAir ? '播出中' : '', preview ? '预监' : ''].filter(Boolean).join(' · ');
+    monitor.tally.hidden = !onAir && !preview;
+    if (monitor.preview) {
+      monitor.preview.disabled = !held || !controlEnabled;
+      monitor.preview.setAttribute('aria-pressed', String(preview));
+    }
+  }
+}
+
+function productionRenderPreview() {
+  const selected = productionView.snapshot?.preview_slot;
+  const slot = productionView.slots.find(value => value.slot_id === selected);
+  const monitor = productionView.monitors.get(selected);
+  const video = $('production-preview-video');
+  const status = $('production-preview-status');
+  const available = monitor?.url && !slot?.lost_at;
+  $('production-preview-fact').textContent = selected ? productionTitle(selected) : '未选择机位';
+  if (!available) {
+    if (video.hasAttribute('src')) productionStopPlayer('production-preview-video');
+    video.hidden = true;
+    status.hidden = false;
+    status.textContent = !selected ? '请在机位监看区选择预监源。'
+      : slot?.lost_at ? '源失联 · ' + (slot.last_source_frame == null ? '暂无输入帧' : '最后收到帧 ' + slot.last_source_frame)
+      : monitor && productionCanControl() ? '等待可用画面，可在机位监看区载入预监。'
+      : '当前视图无可播放的预监画面。';
+    return;
+  }
+  status.hidden = true;
+  video.hidden = false;
+  if (video.getAttribute('src') !== monitor.url) {
+    video.src = monitor.url;
+    video.play().catch(() => {});
   }
 }
 
 function productionFillSlots(select, slots) {
+  const labels = slots.map(slot => productionTitle(slot.slot_id));
+  if (select.options.length === slots.length && slots.every((slot, index) =>
+    select.options[index].value === slot.slot_id && select.options[index].text === labels[index])) return;
   const prior = select.value;
-  select.replaceChildren(...slots.map(slot => new Option(productionTitle(slot.slot_id), slot.slot_id)));
+  select.replaceChildren(...slots.map((slot, index) => new Option(labels[index], slot.slot_id)));
   if (slots.some(slot => slot.slot_id === prior)) select.value = prior;
 }
 
@@ -225,7 +264,9 @@ function productionRenderSlots() {
   productionFillSlots($('production-input-form').elements.slot, productionView.slots);
   const banks = Math.ceil(live.length / 4);
   const bank = $('production-monitor-page');
-  bank.replaceChildren(...Array.from({length: banks}, (_, index) => new Option(String(index+1), String(index))));
+  if (bank.options.length !== banks) {
+    bank.replaceChildren(...Array.from({length: banks}, (_, index) => new Option(String(index+1), String(index))));
+  }
   $('production-monitor-bank').hidden = banks <= 1;
   bank.value = String(productionView.monitorBank);
   const subset = live.slice(productionView.monitorBank * 4, productionView.monitorBank * 4 + 4);
@@ -239,8 +280,9 @@ function productionRenderSlots() {
   $('production-monitor-refresh').hidden = !productionCanControl();
   for (const slot of subset) {
     const monitor = productionView.monitors.get(slot.slot_id);
-    monitor.info.textContent = slot.timecode_zero_ms == null ? '待校时' :
-      (slot.lost_at ? '失联 · ' : '') + '偏移 ' + slot.alignment_ms + ' ms · ' + (slot.last_source_frame == null ? '等待分片' : '帧 ' + slot.last_source_frame);
+    monitor.info.textContent = (slot.lost_at ? '失联 · ' : '') +
+      (slot.timecode_zero_ms == null ? '待校时' : '偏移 ' + slot.alignment_ms + ' ms') + ' · ' +
+      (slot.last_source_frame == null ? '尚无输入帧' : '最后收到帧 ' + slot.last_source_frame);
   }
 }
 
@@ -249,6 +291,9 @@ function productionMonitorCard(slot) {
   const card = productionElement('article');
   card.dataset.slot = id;
   const title = productionElement('h3', productionTitle(id));
+  const tally = productionElement('span');
+  tally.className = 'monitor-tally';
+  tally.hidden = true;
   const video = productionElement('video');
   video.autoplay = true;
   video.loop = true;
@@ -258,7 +303,7 @@ function productionMonitorCard(slot) {
   const info = productionElement('p');
   const toolbar = productionElement('div');
   toolbar.className = 'buttons';
-  const monitor = {card, video, info, url: '', last: null, preview: null};
+  const monitor = {card, video, info, tally, url: '', last: null, preview: null};
   if (productionCanControl()) {
     const listen = productionElement('button', '试听');
     listen.type = 'button';
@@ -290,7 +335,7 @@ function productionMonitorCard(slot) {
     monitor.preview = preview;
     toolbar.append(listen, preview);
   }
-  card.append(title, video, info, toolbar);
+  card.append(title, tally, video, info, toolbar);
   productionView.monitors.set(id, monitor);
   return card;
 }
@@ -324,6 +369,7 @@ async function productionRefreshMonitors() {
       if (scope === productionView.scope) item.info.textContent += ' · ' + error.message;
     }
   }));
+  if (scope === productionView.scope) productionRenderPreview();
 }
 
 async function productionCommand(action, extra = {}) {
@@ -783,4 +829,7 @@ bindProduction('production-archive-form', 'submit', async event => {
 bindProduction('production-archive-play', 'click', () => productionPlay('production-archive-video',
   '/media/archive/' + encodeURIComponent(productionView.id) + '/index.m3u8?' + productionView.archiveQuery, 'production-player-status'));
 bindProduction('production-archive-export', 'click', () => productionDownload('archive-' + productionView.id + '.json', productionView.archive));
+const productionCompactStage = matchMedia('(max-width: 880px)');
+$('production-preview-panel').open = !productionCompactStage.matches;
+productionCompactStage.addEventListener('change', event => { $('production-preview-panel').open = !event.matches; });
 setInterval(productionRefresh, 2000);

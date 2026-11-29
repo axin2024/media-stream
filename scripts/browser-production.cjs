@@ -36,12 +36,19 @@ async function run() {
     await page.locator('#production-select').selectOption(production);
     await page.locator('#production-state').getByText('已封存', {exact: true}).waitFor();
     assert.match(await page.locator('#production-program').textContent(), /CAM-B/);
+    assert.match(await page.locator('#production-preview-fact').textContent(), /CAM-B/);
+    assert.equal(await page.locator('#production-state').getAttribute('data-on-air'), 'false');
     assert.match(await page.locator('#production-controller').textContent(), /relief-director.*代际 2.*CONT/);
     await page.waitForFunction(() => document.querySelectorAll('#production-monitors video').length === 4);
     assert.match(await page.locator('[data-slot="CAM-A"] p').textContent(), /-200 ms/);
     await page.getByRole('button', {name: '载入预监', exact: true}).click();
     await page.waitForFunction(() => Array.from(document.querySelectorAll('#production-monitors video'))
       .every(video => video.readyState >= 2 && video.videoWidth === 480 && video.currentTime > 0));
+    await page.waitForFunction(() => {
+      const preview = document.querySelector('#production-preview-video');
+      return preview.readyState >= 2 && preview.currentTime > 0 && preview.muted && !preview.hidden;
+    });
+    assert.equal(await page.locator('[data-slot="CAM-B"]').getAttribute('data-preview'), 'true');
     const first = page.locator('[data-slot="CAM-A"]');
     await first.getByRole('button', {name: '试听'}).click();
     assert.deepEqual(await page.locator('#production-monitors video').evaluateAll(videos => videos.map(video => video.muted)), [false, true, true, true]);
@@ -74,10 +81,23 @@ async function run() {
     const download = await downloadPromise;
     assert.equal(download.suggestedFilename(), 'archive-' + production + '.json');
     await page.setViewportSize({width: 390, height: 844});
-    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.waitForFunction(() => !document.querySelector('#production-preview-panel').open);
+    await page.locator('#production-preview-panel summary').focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('#production-preview-panel').open);
+    for (const width of [390, 320]) {
+      await page.setViewportSize({width, height: 844});
+      const overflow = await page.evaluate(() => {
+        if (document.documentElement.scrollWidth <= innerWidth) return [];
+        const elements = [...document.querySelectorAll('body *')].filter(element => element.getBoundingClientRect().right > innerWidth + 1)
+          .slice(0, 10).map(element => [element.tagName, element.id, element.getAttribute('name'), element.getBoundingClientRect().right]);
+        return [document.documentElement.scrollWidth, ...elements];
+      });
+      assert.deepEqual(overflow, [], `Page overflow at ${width}px`);
+    }
     assert.deepEqual(pageErrors, []);
-    console.log(JSON.stringify({browser: browser.version(), monitors: 4, alignment_ms: -200, programme_playable: true,
-      verified_slate_intervals: boundaries, archive_digest: digest, archive_playable: true, download: true, viewport_width: 390, page_errors: 0}));
+    console.log(JSON.stringify({browser: browser.version(), monitors: 4, alignment_ms: -200, programme_playable: true, preview_playable: true,
+      verified_slate_intervals: boundaries, archive_digest: digest, archive_playable: true, download: true, viewport_widths: [1440, 390, 320], page_errors: 0}));
   } finally {
     await browser.close();
   }

@@ -30,6 +30,7 @@ input[data-batch-recording]{width:17px;min-height:17px;flex:none;accent-color:va
 #visibility-batch-link{display:block;margin-top:9px}
 .state{color:#245442;background:var(--mint);border-radius:5px;padding:4px 9px;font-size:13px;white-space:nowrap}
 video{display:block;width:100%;max-height:53vh;aspect-ratio:16/9;object-fit:contain;border-radius:9px;background:#121816;margin-top:13px}
+.player-availability{margin:13px 0 0;padding:16px;border-radius:9px;background:#eff4f0;color:var(--ink)}
 .controls{justify-content:flex-start;margin-top:12px;flex-wrap:wrap}
 .controls label{display:flex;align-items:center;gap:8px}
 .metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--rule);border-radius:9px;margin-top:16px}
@@ -40,8 +41,7 @@ video{display:block;width:100%;max-height:53vh;aspect-ratio:16/9;object-fit:cont
 .panels,.ops-grid{display:grid;grid-template-columns:1fr 1fr;gap:17px;margin-top:17px}
 .operations{margin-top:17px}
 button,select,input{font:inherit;color:inherit;min-height:38px;border-radius:7px;border:1px solid var(--rule);padding:6px 10px;max-width:100%}
-input,select{background:#fff;color:var(--ink)}
-input[type="file"]{min-width:0}
+input,select{background:#fff;color:var(--ink);min-width:0}
 button{background:var(--green);border-color:var(--green);color:#fff;cursor:pointer;font-weight:630}
 button:hover:not(:disabled){filter:brightness(1.08)}
 button:disabled{opacity:.48;cursor:default}
@@ -51,7 +51,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 details{margin-top:17px;border-top:1px solid var(--rule);padding-top:14px}
 summary{cursor:pointer;font-weight:650;color:var(--green)}
 .panel form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:13px}
-.panel form label{display:grid;align-content:end;gap:4px;color:var(--muted);font-size:13px}
+.panel form label{display:grid;align-content:end;gap:4px;min-width:0;color:var(--muted);font-size:13px}
+.panel form label>input:not([type="checkbox"]),.panel form label>select{width:100%}
 .panel form button{align-self:end}
 .directory form{grid-template-columns:1fr}
 .buttons{justify-content:flex-start;flex-wrap:wrap;margin-top:10px}
