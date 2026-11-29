@@ -423,18 +423,32 @@ async function listCaptions(generation) {
 async function operations() {
   $('ops').hidden = !role('owner', 'operator');
   if ($('ops').hidden) return;
+  const operator = role('operator') && !state.me.channel;
+  $('node-operations').hidden = !operator;
   const amounts = await api('/api/ops/usage');
   $('usage').replaceChildren();
   for (const row of amounts) {
     rawText($('usage'), new Date(row.hour).toLocaleString('zh-CN') + ' · ' + bytes(row.ingress_bytes) +
       ' 输入 · ' + bytes(row.egress_bytes) + ' 输出 · ' + row.media_requests + ' 请求');
   }
-  $('nodes').replaceChildren();
-  if (role('operator') && !state.me.channel) {
-    const values = await api('/api/ops/nodes');
-    for (const node of values) rawText($('nodes'), node.id + ' · ' + node.slots + ' 并发 · ' + (node.enabled ? '已启用' : '已禁用') +
-      ' · ' + new Date(node.last_seen).toLocaleTimeString('zh-CN'));
+  const list = $('nodes');
+  list.replaceChildren();
+  if (!operator) return;
+  const values = await api('/api/ops/nodes');
+  for (const node of values) {
+    const used = node.transcode_leases + node.edit_leases;
+    const status = !node.enabled ? '已禁用' : used >= node.slots ? '并发已满' : used ? '处理中' : '空闲';
+    const row = document.createElement('li');
+    const title = document.createElement('strong');
+    title.textContent = `${node.id} · ${status}`;
+    const leases = document.createElement('div');
+    leases.textContent = `并发 ${used} / ${node.slots} · 转码 ${node.transcode_leases} · 剪辑 ${node.edit_leases} · 过期未接管 ${node.expired_leases}`;
+    const heartbeat = document.createElement('div');
+    heartbeat.textContent = `最近心跳 ${new Date(node.last_seen).toISOString().replace('T', ' ').slice(0, 19)} UTC`;
+    row.append(title, leases, heartbeat);
+    list.append(row);
   }
+  if (!values.length) rawText(list, '暂无转码节点。');
 }
 
 function runOn(node, event, fn) {

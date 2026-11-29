@@ -5,7 +5,7 @@ const { writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { chromium } = require(process.env.MEDIA_REHEARSAL_PLAYWRIGHT || 'playwright');
 
-const origin = process.env.MEDIA_GRANTS_ORIGIN;
+const origin = process.env.MEDIA_STUDIO_TEST_ORIGIN;
 const output = process.env.MEDIA_GRANTS_EVIDENCE;
 const labels = { primary: '主路', backup: '备路' };
 const code = (page, source) => page.locator('#grant-value-' + source);

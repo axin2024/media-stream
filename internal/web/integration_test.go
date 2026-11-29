@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -92,7 +93,7 @@ func TestMySQLFFmpegHTTPPlaybackAndClip(t *testing.T) {
 	}
 	owner, viewer, editor, outsider := provision("studio", "owner"), provision("studio", "viewer"), provision("studio", "editor"), provision("other", "viewer")
 	if script := os.Getenv("MEDIA_STREAM_TEST_GRANTS_BROWSER"); script != "" {
-		verifyInputGrantDisplay(t, client, owner, viewer, script)
+		verifyStudioBrowser(t, client, script, "MEDIA_GRANTS_OWNER="+owner, "MEDIA_GRANTS_VIEWER="+viewer)
 	}
 	client.request("GET", "/", "", nil, nil, 200)
 	client.request("GET", "/assets/hls.min.js", "", nil, nil, 200)
@@ -132,7 +133,50 @@ func TestMySQLFFmpegHTTPPlaybackAndClip(t *testing.T) {
 	push(primary, 0, 0)
 	push(backup, 0, 15_000)
 	must(t, db.Schedule(ctx, id))
+	operator := provision("studio", "operator")
+	const monitor = "lease-monitor"
+	must(t, db.RegisterNode(ctx, monitor, 1, true))
+	must(t, db.RegisterNode(ctx, "disabled-node", 2, false))
+	lease, err := db.Claim(ctx, monitor)
+	must(t, err)
+	if lease == nil || lease.Session != id {
+		t.Fatal("expected the registered node to claim the live transcode job")
+	}
+	client.request("GET", "/api/ops/nodes", owner, nil, nil, 403)
+	checkNode := func(active, expired int) {
+		t.Helper()
+		nodes := parsed[[]catalog.Node](t, client.request("GET", "/api/ops/nodes", operator, nil, nil, 200))
+		for _, node := range nodes {
+			if node.ID == monitor {
+				if !node.Enabled || node.Slots != 1 || node.TranscodeLeases != active || node.EditLeases != 0 || node.ExpiredLeases != expired {
+					t.Fatalf("unexpected lease snapshot: %+v", node)
+				}
+				return
+			}
+		}
+		t.Fatal("claimed node missing from the operations list")
+	}
+	checkNode(1, 0)
+	nodesBrowser := os.Getenv("MEDIA_STREAM_TEST_NODES_BROWSER")
+	if nodesBrowser != "" {
+		verifyStudioBrowser(t, client, nodesBrowser, "MEDIA_NODES_OPERATOR="+operator, "MEDIA_NODES_PHASE=active")
+	}
+	leaseDB, err := sql.Open("mysql", dsn)
+	must(t, err)
+	defer leaseDB.Close()
+	expiration, err := leaseDB.ExecContext(ctx, `UPDATE transcode_jobs SET lease_until=UTC_TIMESTAMP(6) WHERE id=? AND node=? AND state='running'`, lease.ID, monitor)
+	must(t, err)
+	changed, err := expiration.RowsAffected()
+	must(t, err)
+	if changed != 1 {
+		t.Fatal("the test lease did not expire")
+	}
+	checkNode(0, 1)
+	if nodesBrowser != "" {
+		verifyStudioBrowser(t, client, nodesBrowser, "MEDIA_NODES_OPERATOR="+operator, "MEDIA_NODES_PHASE=expired")
+	}
 	must(t, worker.Step(ctx))
+	checkNode(0, 0)
 	master := client.request("GET", origin+"/index.m3u8", viewer, nil, nil, 200).Body.String()
 	if !strings.Contains(master, "360p.m3u8") || !strings.Contains(master, "720p.m3u8") {
 		t.Fatalf("incomplete master ladder: %s", master)

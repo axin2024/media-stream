@@ -66,7 +66,7 @@ API 使用 JSON，接入片段使用 MPEG-TS，字幕文件使用 WebVTT。所�
 - `POST /api/sessions/{id}/quality` 接受 `device`、`event_key`、`kind`、`duration_ms` 与 `media_ms`。同键同内容返回 `replay:true`，同键异内容返回 409。
 - `GET /api/sessions/{id}/quality` 聚合输入切换、排队、转码失败、起播、卡顿和出口数据。
 - `GET /api/ops/usage?since=` 汇总租户内每小时入口、出口、请求和出口错误。
-- `GET /api/ops/nodes` 返回节点容量、启用状态与最近心跳，仅租户运维身份可用。
+- `GET /api/ops/nodes` 返回节点容量、启用状态、最近心跳、有效转码和剪辑租约，以及尚待接管的过期租约数量。仅不受频道限制的运维身份可用。
 - `GET /healthz` 为存活，`GET /readyz` 验证 MySQL 与最终迁移表。
 
 无权输入返回 403，越租户访问和已撤销媒体返回 404，状态或代际冲突返回 409，超限文件返回 413，源时钟超前返回 429，输入池已满返回 503。429 和输入池满的 503 带 `Retry-After`。遇到网络中断，请用原有幂等键、相同内容重试。幂等请求需要先校验身份。

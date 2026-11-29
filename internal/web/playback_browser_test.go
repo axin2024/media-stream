@@ -14,14 +14,14 @@ import (
 	"github.com/axin2024/media-stream/internal/catalog"
 )
 
-func verifyInputGrantDisplay(t *testing.T, client testClient, owner, viewer, script string) {
+func verifyStudioBrowser(t *testing.T, client testClient, script string, settings ...string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	server := httptest.NewServer(client.handler)
 	defer server.Close()
 	cmd := exec.CommandContext(ctx, "node", script)
-	cmd.Env = append(os.Environ(), "MEDIA_GRANTS_ORIGIN="+server.URL, "MEDIA_GRANTS_OWNER="+owner, "MEDIA_GRANTS_VIEWER="+viewer)
+	cmd.Env = append(append(os.Environ(), "MEDIA_STUDIO_TEST_ORIGIN="+server.URL), settings...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	must(t, cmd.Run())
 }

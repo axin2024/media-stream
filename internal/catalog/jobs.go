@@ -216,18 +216,25 @@ func shortDiagnostic(input string) string {
 }
 
 type Node struct {
-	ID      string `json:"id"`
-	Slots   int    `json:"slots"`
-	Enabled bool   `json:"enabled"`
-	SeenAt  string `json:"last_seen"`
+	ID              string `json:"id"`
+	Slots           int    `json:"slots"`
+	Enabled         bool   `json:"enabled"`
+	SeenAt          string `json:"last_seen"`
+	TranscodeLeases int    `json:"transcode_leases"`
+	EditLeases      int    `json:"edit_leases"`
+	ExpiredLeases   int    `json:"expired_leases"`
 }
 
 func (s *Store) Nodes(ctx context.Context, caller Identity) ([]Node, error) {
 	if caller.Role != "operator" || caller.Channel != "" {
 		return nil, ErrDenied
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id,slots,enabled,
-		DATE_FORMAT(last_seen,'%Y-%m-%dT%H:%i:%sZ') FROM transcode_nodes ORDER BY id LIMIT 200`)
+	rows, err := s.db.QueryContext(ctx, `SELECT n.id,n.slots,n.enabled,DATE_FORMAT(n.last_seen,'%Y-%m-%dT%H:%i:%sZ'),
+		(SELECT COUNT(*) FROM transcode_jobs WHERE node=n.id AND state='running' AND lease_until>UTC_TIMESTAMP(6)),
+		(SELECT COUNT(*) FROM edits WHERE node=n.id AND state='running' AND lease_until>UTC_TIMESTAMP(6)),
+		(SELECT COUNT(*) FROM transcode_jobs WHERE node=n.id AND state='running' AND lease_until<=UTC_TIMESTAMP(6))+
+		(SELECT COUNT(*) FROM edits WHERE node=n.id AND state='running' AND lease_until<=UTC_TIMESTAMP(6))
+		FROM transcode_nodes n ORDER BY n.id LIMIT 200`)
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +242,8 @@ func (s *Store) Nodes(ctx context.Context, caller Identity) ([]Node, error) {
 	nodes := make([]Node, 0)
 	for rows.Next() {
 		var node Node
-		if err := rows.Scan(&node.ID, &node.Slots, &node.Enabled, &node.SeenAt); err != nil {
+		if err := rows.Scan(&node.ID, &node.Slots, &node.Enabled, &node.SeenAt,
+			&node.TranscodeLeases, &node.EditLeases, &node.ExpiredLeases); err != nil {
 			return nil, fmt.Errorf("scan node: %w", err)
 		}
 		nodes = append(nodes, node)
