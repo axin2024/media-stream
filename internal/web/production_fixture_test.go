@@ -37,6 +37,10 @@ type productionFixture struct {
 }
 
 func newProductionFixture(t *testing.T, segmentMS int) *productionFixture {
+	return newProductionFixtureFor(t, segmentMS, "studio")
+}
+
+func newProductionFixtureFor(t *testing.T, segmentMS int, tenant string) *productionFixture {
 	t.Helper()
 	dsn, ffPath := os.Getenv("MEDIA_STREAM_TEST_PRODUCTION_DSN"), os.Getenv("MEDIA_STREAM_TEST_FFMPEG")
 	if dsn == "" || ffPath == "" {
@@ -62,7 +66,7 @@ func newProductionFixture(t *testing.T, segmentMS int) *productionFixture {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	graphics := media.Graphics{FontPath: fontPath}
 	server := httptest.NewServer((&Server{DB: db, Files: files, FFmpeg: ff, Graphics: graphics, Log: logger,
-		IngestSlots: make(chan struct{}, 8)}).Handler())
+		IngestSlots: make(chan struct{}, 8), PostModel: os.Getenv("MEDIA_STREAM_TEST_POST_MODEL")}).Handler())
 	t.Cleanup(server.Close)
 	ctx, cancel := context.WithCancel(t.Context())
 	stopped := make(chan struct{})
@@ -75,7 +79,7 @@ func newProductionFixture(t *testing.T, segmentMS int) *productionFixture {
 	client := server.Client()
 	client.Timeout = 9 * time.Second
 	f := &productionFixture{t: t, work: work, ff: ff, files: files, db: db, server: server, client: client}
-	f.owner = f.provision("studio", "owner", "studio-producer")
+	f.owner = f.provision(tenant, "owner", "studio-producer")
 	now := time.Now()
 	fixtureJSON[catalog.Channel](f, "POST", "/api/channels", f.owner,
 		catalog.Channel{Key: "main", Title: "Programme test", From: now.Add(-time.Minute), Until: now.Add(2 * time.Hour)}, "", 201)

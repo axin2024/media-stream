@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Media Stream · 播后工作区</title>
+  <link rel="stylesheet" href="/assets/studio.css">
+  <link rel="stylesheet" href="/assets/post.css">
+  <script defer src="/assets/hls.min.js"></script>
+  <script defer src="/assets/post-player.js"></script>
+  <script defer src="/assets/post-studio.js"></script>
+</head>
+<body>
+  <header class="top"><a class="brand" href="/">Media Stream</a>
+    <form id="post-login" class="login">
+      <label for="post-token">访问凭据</label><input id="post-token" name="token" type="password" aria-label="访问凭据" autocomplete="off" required>
+      <button>连接</button>
+    </form>
+  </header>
+  <main>
+    <h1>播后工作区</h1>
+    <p id="post-status" class="notice" role="status" aria-live="polite">输入工作台凭据后加载实播录制。</p>
+    <div id="post-workspace" class="post-grid" hidden>
+      <section class="panel">
+        <h2 id="post-title">实播来源</h2>
+        <form id="post-pin" class="post-fields">
+          <label>视频档位 <select name="track"></select></label>
+          <label>原始声轨 <select name="audio"><option value="programme-mix">实播混音</option></select></label>
+          <button>固定实播来源</button>
+        </form>
+        <label>已固定来源 <select id="post-source"></select></label>
+        <p id="post-lineage" class="post-lineage"></p>
+        <ul id="post-gaps"></ul>
+        <video id="post-source-player" controls preload="metadata" playsinline></video>
+      </section>
+      <div id="post-source-tools" class="post-grid" hidden>
+        <section class="panel">
+          <h2>逐字稿与字幕</h2>
+          <form id="post-import" class="post-fields">
+            <label>语言 <input name="language" value="zh" maxlength="48" required></label>
+            <label>字幕文件 <input name="file" type="file" accept=".vtt,.srt" required></label>
+            <button>导入字幕文件</button>
+          </form>
+          <form id="post-transcribe" class="post-fields" hidden>
+            <label>转写语言 <input name="language" value="zh" maxlength="48" required></label>
+            <label>转写入点（毫秒） <input name="from" type="number" min="0" step="40" value="0" required></label>
+            <label>转写出点（毫秒） <input name="to" type="number" min="40" step="40" required></label>
+            <button>创建转写作业</button>
+          </form>
+          <div class="post-fields">
+            <label>编辑版本 <select id="post-transcript"></select></label>
+            <label>对照版本 <select id="post-compare"></select></label>
+            <label>搜索逐字稿 <input id="post-search" type="search"></label>
+          </div>
+          <p id="post-review-note"></p>
+          <div id="post-cues" class="post-cues"></div>
+          <div class="post-fields">
+            <label id="post-review-label" hidden><input id="post-review-resolved" type="checkbox"> 已核对待复核区间</label>
+            <button id="post-add" type="button" class="secondary">添加字幕句</button>
+            <button id="post-save" type="button">保存字幕新版本</button>
+            <button id="post-suggest" type="button" class="secondary">用选中的句子设置入出点</button>
+          </div>
+        </section>
+        <section class="panel">
+          <h2>短片与完整回放</h2>
+          <form id="post-export" class="post-fields">
+            <label>成片类型 <select name="kind"><option value="clip">短片</option><option value="replay">原录制回放</option></select></label>
+            <label>剪辑入点（毫秒） <input name="from" type="number" min="0" step="40" value="0" required></label>
+            <label>剪辑出点（毫秒） <input name="to" type="number" min="40" step="40" required></label>
+            <button type="button" id="post-first" class="secondary">预览首帧</button>
+            <button type="button" id="post-last" class="secondary">预览尾帧</button>
+            <fieldset id="post-caption-pick"><legend>随片字幕版本</legend></fieldset>
+            <button>生成预览成片</button>
+          </form>
+          <button id="post-refresh" type="button" class="secondary">刷新作业与发布</button>
+          <ul id="post-jobs"></ul>
+          <label>预览字幕 <select id="post-preview-lang"></select></label>
+          <video id="post-preview" controls preload="metadata" playsinline></video>
+        </section>
+        <section class="panel">
+          <h2>审核与发布</h2>
+          <form id="post-release" class="post-fields">
+            <label>成片作业 <select name="job" required></select></label>
+            <label>发行名称 <input name="edition" value="highlights" pattern="[A-Za-z0-9][A-Za-z0-9_.-]*" maxlength="64" required></label>
+            <label>播放权限 <select name="scope"><option value="restricted">受限</option><option value="public">公开</option></select></label>
+            <button>提交审核</button>
+          </form>
+          <ul id="post-releases"></ul>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

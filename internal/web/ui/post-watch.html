@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Media Stream · 节目播放</title>
+  <link rel="stylesheet" href="/assets/studio.css">
+  <link rel="stylesheet" href="/assets/post.css">
+  <script defer src="/assets/hls.min.js"></script>
+  <script defer src="/assets/post-player.js"></script>
+  <script defer src="/assets/post-watch.js"></script>
+</head>
+<body>
+  <header class="top"><a class="brand" href="/">Media Stream</a>
+    <form id="watch-auth" class="login" hidden>
+      <label for="watch-token">播放凭据</label><input id="watch-token" name="token" type="password" aria-label="播放凭据" autocomplete="off" required>
+      <button>验证播放权限</button>
+    </form>
+  </header>
+  <main class="post-watch">
+    <h1 id="watch-title">节目播放</h1>
+    <p id="watch-status" class="notice" role="status" aria-live="polite"></p>
+    <label id="watch-language" hidden>字幕语言 <select id="watch-subtitles"></select></label>
+    <video id="watch-player" controls preload="metadata" playsinline hidden></video>
+  </main>
+</body>
+</html>

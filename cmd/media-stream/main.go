@@ -230,6 +230,7 @@ func runService(ctx context.Context, log *slog.Logger, flags *flag.FlagSet, args
 		probe = filepath.Join(filepath.Dir(binary), "ffprobe"+filepath.Ext(binary))
 	}
 	engine := media.FFmpeg{Path: binary, ProbePath: probe, Threads: threads}
+	postProcessor := media.PostProcessor{Path: os.Getenv("MEDIA_STREAM_POST_TRANSCRIBER"), Model: os.Getenv("MEDIA_STREAM_POST_MODEL")}
 	graphics := media.Graphics{FontPath: font}
 	scheduler := pipeline.Scheduler{Catalog: db, Files: files, Log: log, Grace: grace}
 	renderer := pipeline.ProductionRenderer{Catalog: db, Files: files, FFmpeg: engine, Graphics: graphics, Log: log}
@@ -242,7 +243,7 @@ func runService(ctx context.Context, log *slog.Logger, flags *flag.FlagSet, args
 			return errors.New("input verifier slots must be 1 to 64")
 		}
 		server := &web.Server{DB: db, Files: files, FFmpeg: engine, Graphics: graphics, Log: log, SecureCookie: proxied,
-			IngestSlots: make(chan struct{}, inputSlots)}
+			IngestSlots: make(chan struct{}, inputSlots), PostModel: postProcessor.Model}
 		groupCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		var group sync.WaitGroup
@@ -274,7 +275,7 @@ func runService(ctx context.Context, log *slog.Logger, flags *flag.FlagSet, args
 			}
 		}
 		worker := &pipeline.Worker{Catalog: db, Files: files, FFmpeg: engine, Log: log, Node: node,
-			Concurrency: concurrency, ExcludedTracks: excluded}
+			Concurrency: concurrency, ExcludedTracks: excluded, PostProcessor: postProcessor}
 		return worker.Run(ctx)
 	case "sweep":
 		if err := scheduler.Collect(ctx); err != nil {

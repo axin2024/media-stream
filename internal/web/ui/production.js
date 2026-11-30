@@ -136,6 +136,7 @@ function productionReset() {
     'production-archive-video', 'production-archive-audio']) $(id).hidden = true;
   delete $('production-archive-status').dataset.digest;
   $('production-archive-form').reset();
+  $('production-post-link').hidden = true;
 }
 
 async function productionOpen(id) {
@@ -217,6 +218,9 @@ function productionRenderState() {
   $('production-graphic-form').hidden = !controlEnabled;
   $('production-graphic-clear').hidden = !controlEnabled;
   $('production-archive-form').hidden = stage !== 'sealed' || value.program_frame === 0;
+  const postLink = $('production-post-link');
+  postLink.hidden = stage !== 'sealed' || value.program_frame === 0;
+  postLink.href = '/post-studio?production=' + encodeURIComponent(value.id);
   if (stage === 'sealed' && !$('production-archive-form').elements.to.value) {
     $('production-archive-form').elements.to.value = productionTime(value.program_frame);
   }

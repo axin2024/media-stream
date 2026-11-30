@@ -68,7 +68,8 @@ func nodeCapacity(ctx context.Context, tx *sql.Tx, name string) (bool, error) {
 	var used int
 	err := tx.QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM transcode_jobs WHERE node=? AND state='running' AND lease_until>UTC_TIMESTAMP(6))+
-		(SELECT COUNT(*) FROM edits WHERE node=? AND state='running' AND lease_until>UTC_TIMESTAMP(6))`, name, name).Scan(&used)
+		(SELECT COUNT(*) FROM edits WHERE node=? AND state='running' AND lease_until>UTC_TIMESTAMP(6))+
+		(SELECT COUNT(*) FROM post_jobs WHERE owner_node=? AND state='running' AND lease_until>UTC_TIMESTAMP(6))`, name, name, name).Scan(&used)
 	return enabled && used < slots, err
 }
 

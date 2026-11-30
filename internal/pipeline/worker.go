@@ -24,6 +24,7 @@ type Worker struct {
 	Node           string
 	Concurrency    int
 	ExcludedTracks map[string]bool
+	PostProcessor  media.PostProcessor
 }
 
 func (w *Worker) Run(ctx context.Context) error {
@@ -76,10 +77,17 @@ func (w *Worker) Step(ctx context.Context) error {
 		return w.transcode(ctx, *job)
 	}
 	edit, err := w.Catalog.ClaimEdit(ctx, w.Node)
-	if err != nil || edit == nil {
+	if err != nil {
 		return err
 	}
-	return w.clip(ctx, *edit)
+	if edit != nil {
+		return w.clip(ctx, *edit)
+	}
+	post, err := w.Catalog.ClaimPostJob(ctx, w.Node)
+	if err != nil || post == nil {
+		return err
+	}
+	return w.runPostJob(ctx, *post)
 }
 
 func withLease[T any](ctx context.Context, renew func(context.Context) error, work func(context.Context) T) (T, error) {

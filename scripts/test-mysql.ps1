@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$MySQLBin,
     [string]$FFmpeg,
-    [ValidateSet('Integration','Rehearsal','Production','ProductionLoad')][string]$Scenario = 'Integration',
+    [ValidateSet('Integration','Rehearsal','Production','ProductionLoad','PostProduction')][string]$Scenario = 'Integration',
     [string]$Node,
     [string]$PreviousCLI,
     [string]$EvidenceDirectory = '.local/rehearsal'
@@ -82,10 +82,12 @@ GRANT ALL PRIVILEGES ON media_production.* TO 'test_media'@'127.0.0.1';
     if ($Scenario -eq 'Integration') {
         go test -count=1 -timeout 4m -v ./...
         if ($LASTEXITCODE -ne 0) { throw 'Media integration tests failed' }
-    } elseif ($Scenario -eq 'Production' -or $Scenario -eq 'ProductionLoad') {
+    } elseif ($Scenario -in @('Production','ProductionLoad','PostProduction')) {
         if (!$FFmpeg) { throw 'Production tests need -FFmpeg' }
         if ($Scenario -eq 'ProductionLoad') {
             go test -count=1 -timeout 75m -v ./internal/web -run '^TestMySQLProductionCapacity$'
+        } elseif ($Scenario -eq 'PostProduction') {
+            go test -count=1 -timeout 3m -v ./internal/web -run '^TestMySQLPostProduction$'
         } else {
             go test -count=1 -timeout 3m -v ./internal/web -run '^TestMySQLProductionRehearsal$'
         }

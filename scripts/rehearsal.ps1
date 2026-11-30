@@ -211,7 +211,35 @@ try {
     $vodAsset = "/media/vod/$session/parts/360p/$($first.details.seq).ts"
     $backupSHA = Get-MediaFile $origin $viewer $vodAsset (Join-Path $fixture 'backup-original.ts')
     Stop-Isolated $worker
+    $postUpgrade = $null
     if ($PreviousCLI) {
+        $oldProduction = $null
+        if ($schemaBefore -eq 7) {
+            Invoke-Media $origin $owner 'POST' '/api/channels' @{
+                key='pre-upgrade'; title='Pre-upgrade programme'; available_from=[DateTimeOffset]::UtcNow.AddMinutes(-1).ToString('o')
+                available_until=[DateTimeOffset]::UtcNow.AddHours(1).ToString('o')
+            } | Out-Null
+            $oldSession = Invoke-Media $origin $owner 'POST' '/api/channels/pre-upgrade/sessions' @{
+                preset='standard'; segment_ms=1000; push_ttl_seconds=900
+            } 'pre-upgrade-opening'
+            $oldProduction = Invoke-Media $origin $owner 'POST' '/api/productions' @{
+                session_id=$oldSession.session.id; title='Pre-upgrade programme'; timezone='Asia/Shanghai'; fallback_slot='CONT'
+            } 'pre-upgrade-production'
+            $oldPath = "/api/productions/$($oldProduction.id)"
+            Invoke-Media $origin $owner 'PUT' "$oldPath/slots/CONT" @{ title='Continuity'; kind='slate'; audio_channel='mute' } | Out-Null
+            Invoke-Media $origin $owner 'PUT' "$oldPath/rundown" @{ expected_revision=$oldProduction.rundown_rev; items=@(@{
+                id='SLATE'; title='Pre-upgrade slate'; slot_id='CONT'; kind='slate'; in_frame=0; out_frame=150; source_in_frame=0; fixed=$false
+            }) } | Out-Null
+            $oldControl = Invoke-Media $origin $owner 'POST' "$oldPath/control" @{ expected_control_epoch=0; lease_seconds=60 }
+            Invoke-Media $origin $owner 'POST' "$oldPath/start" @{ expected_control_epoch=$oldControl.control_epoch } | Out-Null
+            $oldProduction = Wait-Until 'Pre-upgrade programme archive' 25 {
+                $read = Invoke-Media $origin $owner 'GET' $oldPath $null
+                if ($read.state -eq 'sealed') { $read }
+            }
+            $oldArchivePath = "$oldPath/archive?from_frame=0&to_frame=150&track=720p"
+            $oldProgrammeArchive = Invoke-Media $origin $owner 'GET' $oldArchivePath $null
+            if ($oldProgrammeArchive.state -ne 'complete') { throw 'Pre-upgrade programme is incomplete' }
+        }
         Stop-Isolated $hostProcess
         & $binary migrate
         if ($LASTEXITCODE -ne 0) { throw 'Could not upgrade the previous release database' }
@@ -225,9 +253,44 @@ try {
             $upgradedClip -ne $clipSHA -or $upgradedCue -ne $cueSHA -or $upgradedBackup -ne $backupSHA) {
             throw 'Upgrade changed an existing recording, clip, subtitle, or source fragment'
         }
+        if ($oldProduction) {
+            $upgradedArchive = Invoke-Media $origin $owner 'GET' $oldArchivePath $null
+            if ($oldProgrammeArchive.archive_digest -ne $upgradedArchive.archive_digest) { throw 'Upgrade changed the pre-upgrade as-run archive' }
+            $postSource = Invoke-Media $origin $owner 'POST' "$oldPath/post/sources" @{ track='720p'; audio_track='programme-mix' }
+            if ($postSource.recording_id -ne $oldProduction.program_output -or $postSource.duration_ms -ne 6000 -or $postSource.gaps.Count) {
+                throw 'Post-production could not bind the V3 programme recording'
+            }
+            $postBase = "/api/post/sources/$($postSource.id)"
+            $captionRequest = @{ Uri="$origin$postBase/import?language=en&expected_revision=0"; Method='POST'
+                Headers=@{Authorization="Bearer $owner"}; ContentType='text/vtt'
+                Body=(('WEBVTT','','00:00:02.000 --> 00:00:04.000','Upgraded programme','') -join [Environment]::NewLine) }
+            $caption = Invoke-RestMethod @captionRequest
+            $postJob = Invoke-Media $origin $owner 'POST' "$postBase/jobs" @{
+                kind='clip'; from_ms=1000; to_ms=5000; transcripts=@($caption.id)
+            }
+            $worker = Start-RehearsalProcess 'post-upgrade-worker' $binary @('worker','-node','rehearsal','-concurrency','1',
+                '-media',$store,'-ffmpeg',$FFmpeg,'-threads','2')
+            $readJob = Wait-Until 'Post-production job on previous archive' 40 {
+                $read = Invoke-Media $origin $owner 'GET' "$postBase/jobs/$($postJob.id)" $null
+                if ($read.state -eq 'failed') { throw "Post-production export failed: $($read.failure)" }
+                if ($read.state -eq 'ready') { $read }
+            }
+            $postRelease = Invoke-Media $origin $owner 'POST' "$postBase/releases" @{
+                job_id=$postJob.id; edition='upgraded-highlights'; scope='public'
+            }
+            $published = Invoke-Media $origin $owner 'POST' "$postBase/releases/$($postRelease.id)/publish" @{ revision=$postRelease.revision }
+            $postMedia = "/media/post/$($published.id)"
+            $clipVerified = Get-MediaFile $origin $viewer "$postMedia/video.mp4" (Join-Path $fixture 'post-legacy.mp4')
+            $cue = Read-Manifest "$origin$postMedia/en.vtt" $viewer
+            if ($published.state -ne 'published' -or $clipVerified -ne ($readJob.artifacts | Where-Object name -eq 'video.mp4').sha256 -or
+                $cue -notmatch '00:00:01\.000 --> 00:00:03\.000') { throw 'Upgrade post-production publication could not be verified' }
+            $postUpgrade = @{ old_archive_sha256=$oldProgrammeArchive.archive_digest; recording_id=$postSource.recording_id
+                source_sha256=$postSource.sha256; release_id=$published.id; clip_sha256=$clipVerified; rebased_caption='1–3s' }
+            Stop-Isolated $worker
+        }
     }
     $schemaAfter = Get-SchemaVersion
-    if ($schemaAfter -ne 7 -or ($PreviousCLI -and $previousVersion -match 'v1\.1\.0' -and $schemaBefore -ne 4)) {
+    if ($schemaAfter -ne 8 -or ($PreviousCLI -and $previousVersion -match 'v1\.1\.0' -and $schemaBefore -ne 4)) {
         throw 'Unexpected migration path'
     }
     $batchPath = '/api/visibility-batches/rehearsal-preserved-selection'
@@ -340,6 +403,7 @@ try {
         clip_sha256=$clipSHA; vtt_sha256=$cueSHA; backup_fragment_sha256=$backupSHA; restore_verified=$true
         upgraded_from=$previousVersion; upgrade_verified=[bool]$PreviousCLI; reverse_clip_status=$invalid.StatusCode
         schema_before=$schemaBefore; schema_after=$schemaAfter; production_checkpoint_frame=$checkpoint.program_frame
+        post_production_upgrade=$postUpgrade
         production_recovered_frame=$sealedProduction.program_frame; production_restored_sha256=$productionRestored.archive_digest
         production_restored_segments=$productionRestored.segments.Count
         restored_batch=@{ request_key=$applied.request_key; processed=$applied.processed; items=$applied.items }

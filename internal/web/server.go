@@ -30,6 +30,7 @@ type Server struct {
 	Log          *slog.Logger
 	SecureCookie bool
 	IngestSlots  chan struct{}
+	PostModel    string
 	archiveAudio sync.Mutex
 }
 
@@ -84,6 +85,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/ops/usage", s.handle(s.usage))
 	mux.HandleFunc("GET /media/{kind}/{id}/{file...}", s.handle(s.play))
 	s.productionRoutes(mux)
+	s.postRoutes(mux, ui)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; media-src 'self' blob:; img-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -125,6 +127,11 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var limit *http.MaxBytesError
 	var invalid *catalog.ProductionInputError
 	var control *catalog.ControlConflict
+	var gap *catalog.PostGapError
+	if errors.As(err, &gap) {
+		reply(w, 409, map[string]any{"code": "recording_gap", "message": gap.Error(), "gaps": gap.Gaps})
+		return
+	}
 	if errors.As(err, &invalid) {
 		reply(w, 422, map[string]string{"code": "invalid_production_input", "field": invalid.Field, "message": invalid.Cause})
 		return
