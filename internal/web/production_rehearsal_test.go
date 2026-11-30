@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -133,6 +134,23 @@ func TestMySQLProductionRehearsal(t *testing.T) {
 	if active.ControlEpoch != initial.ControlEpoch+1 || active.Controller != "relief-director" {
 		t.Fatalf("A10 new control lease %+v", active)
 	}
+	type leaseBrowserResult struct {
+		output []byte
+		err    error
+	}
+	var leaseBrowser chan leaseBrowserResult
+	if script := os.Getenv("MEDIA_STREAM_TEST_PRODUCTION_BROWSER"); script != "" {
+		leaseBrowser = make(chan leaseBrowserResult, 1)
+		browserContext, stop := context.WithTimeout(t.Context(), 35*time.Second)
+		defer stop()
+		command := exec.CommandContext(browserContext, "node", script)
+		command.Env = append(os.Environ(), "STUDIO_TEST_URL="+f.server.URL, "STUDIO_TEST_TOKEN="+relief,
+			"STUDIO_TEST_PRODUCTION="+f.production.ID, fmt.Sprintf("STUDIO_TEST_ACTIVE_EPOCH=%d", active.ControlEpoch))
+		go func() {
+			output, err := command.CombinedOutput()
+			leaseBrowser <- leaseBrowserResult{output, err}
+		}()
+	}
 	oldTake := catalog.TakeRequest{Slot: "CAM-B", Epoch: initial.ControlEpoch, Transition: "cut", Command: "obsolete-command"}
 	stale := fixtureJSON[struct{ Current catalog.ControlConflict }](f, "POST", f.base+"/takes", director, oldTake, "obsolete-request", 409)
 	if stale.Current.Epoch != active.ControlEpoch {
@@ -184,6 +202,13 @@ func TestMySQLProductionRehearsal(t *testing.T) {
 	stillActive := f.read()
 	if stillActive.Frame != 1300 || stillActive.Controller != active.Controller || stillActive.ControlEpoch != active.ControlEpoch {
 		t.Fatalf("A10 older director changed production: %+v", stillActive)
+	}
+	if leaseBrowser != nil {
+		browserResult := <-leaseBrowser
+		if browserResult.err != nil {
+			t.Fatalf("active production lease browser: %v\n%s", browserResult.err, browserResult.output)
+		}
+		t.Log(strings.TrimSpace(string(browserResult.output)))
 	}
 
 	entries := f.asRun()

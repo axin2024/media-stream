@@ -8,6 +8,7 @@ const token = process.env.STUDIO_TEST_TOKEN;
 const production = process.env.STUDIO_TEST_PRODUCTION;
 const digest = process.env.STUDIO_TEST_DIGEST;
 const [from, to] = (process.env.STUDIO_TEST_RANGE || '').split(',').map(Number);
+const activeEpoch = Number(process.env.STUDIO_TEST_ACTIVE_EPOCH || 0);
 
 function timecode(frame) {
   const seconds = Math.floor(frame / 25);
@@ -15,8 +16,34 @@ function timecode(frame) {
     .map(value => String(value).padStart(2, '0')).join(':');
 }
 
+async function checkActiveLease(page) {
+  const lease = page.locator('#production-lease-state');
+  const pattern = /^有效 · 剩余 (\d+) 秒$/;
+  const seconds = async () => Number((await lease.textContent()).match(pattern)?.[1]);
+  await page.waitForFunction(() => document.querySelector('#production-state')?.dataset.onAir === 'true');
+  assert.equal(await page.locator('#production-controller').textContent(), 'relief-director');
+  assert.equal(Number(await page.locator('#production-control-epoch').textContent()), activeEpoch);
+  assert.equal(await page.locator('#production-continuity-source').textContent(), 'Continuity · CONT · 垫片');
+  const desktop = await seconds();
+  assert(desktop > 0 && desktop <= 100);
+  const evidence = process.env.MEDIA_STREAM_TEST_MONITOR_EVIDENCE;
+  if (evidence) await page.locator('#production-control').screenshot({path: join(evidence, 'active-lease-1440.png')});
+  await page.setViewportSize({width: 390, height: 900});
+  await page.waitForFunction(previous => {
+    const value = document.querySelector('#production-lease-state').textContent.match(/^有效 · 剩余 (\d+) 秒$/);
+    return value && Number(value[1]) < previous;
+  }, desktop, {timeout: 8000});
+  const mobile = await seconds();
+  assert(mobile > 0 && mobile < desktop);
+  assert.equal(Number(await page.locator('#production-control-epoch').textContent()), activeEpoch);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  if (evidence) await page.locator('#production-control').screenshot({path: join(evidence, 'active-lease-390.png')});
+  console.log(JSON.stringify({live_control_epoch: activeEpoch, holder: 'relief-director', fallback_slot: 'CONT',
+    remaining_seconds: {desktop, mobile}}));
+}
+
 async function run() {
-  assert(root && token && production && digest && to > from);
+  assert(root && token && production && (activeEpoch || (digest && to > from)));
   const browser = await chromium.launch({
     executablePath: process.env.MEDIA_STREAM_TEST_CHROME || undefined,
     headless: true,
@@ -35,6 +62,10 @@ async function run() {
     await page.getByRole('button', {name: '连接', exact: true}).click();
     await page.getByRole('button', {name: '制作导播', exact: true}).click();
     await page.locator('#production-select').selectOption(production);
+    if (activeEpoch) {
+      await checkActiveLease(page);
+      return;
+    }
     await page.locator('#production-state').getByText('已封存', {exact: true}).waitFor();
     assert.match(await page.locator('#production-program').textContent(), /CAM-B/);
     assert.match(await page.locator('#production-preview-fact').textContent(), /CAM-B/);
