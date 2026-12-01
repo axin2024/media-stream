@@ -237,8 +237,11 @@ async function refreshJobs() {
       const anchor = textNode('a', '打开播放页');
       anchor.href = '/watch/' + release.id;
       item.append(anchor);
+      const schedule = textNode('a', '登记到节目库');
+      schedule.href = '/linear-studio?release=' + encodeURIComponent(release.id);
+      item.append(' · ', schedule);
     }
-    if (session.role === 'owner' && ['review', 'published'].includes(release.state)) item.append(actionButton('撤回', review('withdraw')));
+    if (session.role === 'owner' && ['review', 'published', 'superseded'].includes(release.state)) item.append(actionButton('撤回', review('withdraw')));
     return item;
   }));
 }

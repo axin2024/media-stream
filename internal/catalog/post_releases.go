@@ -168,7 +168,7 @@ func (s *Store) ReviewPostRelease(ctx context.Context, actor Identity, source, i
 			if release.State == "withdrawn" {
 				return release, nil
 			}
-			if release.State != "published" && release.State != "review" {
+			if release.State != "published" && release.State != "superseded" && release.State != "review" {
 				return release, ErrConflict
 			}
 			if _, err := tx.ExecContext(ctx, "UPDATE post_releases SET state='withdrawn',withdrawn_at=UTC_TIMESTAMP(6) WHERE id=?", id); err != nil {

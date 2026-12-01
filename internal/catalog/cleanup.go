@@ -114,6 +114,7 @@ func (s *Store) Collectible(ctx context.Context, grace time.Duration) ([]string,
 					SELECT 1 FROM edits e WHERE e.caption_id=c.id AND e.state IN ('queued','running'))))
 			AND NOT EXISTS(SELECT 1 FROM edits e WHERE (e.output_blob=b.blob_key OR e.caption_blob=b.blob_key) AND e.state<>'purged')
 			AND NOT EXISTS(SELECT 1 FROM post_artifacts a WHERE a.blob_key=b.blob_key)
+			AND NOT EXISTS(SELECT 1 FROM linear_parts lp WHERE lp.blob_key=b.blob_key)
 			AND NOT EXISTS(SELECT 1 FROM post_source_parts f JOIN post_sources p ON p.id=f.source_id
 				JOIN recordings r ON r.id=p.recording_id WHERE f.blob_key=b.blob_key AND r.state<>'purged'))
 			ORDER BY b.state DESC,b.created_at,b.blob_key LIMIT 128 FOR UPDATE OF b SKIP LOCKED`, grace.Microseconds())

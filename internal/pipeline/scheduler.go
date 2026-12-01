@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"log/slog"
 	"time"
@@ -11,6 +12,7 @@ import (
 )
 
 type Scheduler struct {
+	Node    string
 	Catalog *catalog.Store
 	Files   *media.Files
 	Log     *slog.Logger
@@ -18,6 +20,9 @@ type Scheduler struct {
 }
 
 func (s Scheduler) Run(ctx context.Context) error {
+	if s.Node == "" {
+		s.Node = rand.Text()
+	}
 	tick := time.NewTicker(200 * time.Millisecond)
 	defer tick.Stop()
 	maintenance := time.NewTicker(15 * time.Second)
@@ -39,6 +44,11 @@ func (s Scheduler) Run(ctx context.Context) error {
 }
 
 func (s Scheduler) Step(ctx context.Context) error {
+	if s.Node != "" {
+		if err := s.Catalog.TickPlayout(ctx, s.Node, time.Now().UTC()); err != nil {
+			s.Log.Warn("schedule linear channel", "error", err)
+		}
+	}
 	var after string
 	for {
 		ids, err := s.Catalog.PendingSessions(ctx, after)
